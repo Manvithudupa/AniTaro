@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { Play, Info, ChevronLeft, ChevronRight, Star } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Button } from "@/components/ui/button";
-import type { SpotlightAnime } from "@/lib/api";
+import { animePath, watchPath, type SpotlightAnime } from "@/lib/api";
 
 interface SpotlightCarouselProps {
   animes: SpotlightAnime[];
@@ -118,13 +118,13 @@ export default function SpotlightCarousel({ animes }: SpotlightCarouselProps) {
 
               {/* Actions */}
               <div className="flex items-center gap-4">
-                <Link to={`/watch/${currentAnime.id}`}>
+                <Link to={watchPath(currentAnime)}>
                   <Button size="lg" className="gap-2 bg-primary hover:bg-primary/90 text-primary-foreground glow-primary">
                     <Play className="w-5 h-5 fill-current" />
                     Watch Now
                   </Button>
                 </Link>
-                <Link to={`/anime/${currentAnime.id}`}>
+                <Link to={animePath(currentAnime)}>
                   <Button size="lg" variant="outline" className="gap-2 border-border/50 hover:bg-muted">
                     <Info className="w-5 h-5" />
                     Details

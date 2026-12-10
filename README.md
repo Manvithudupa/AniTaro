@@ -1,115 +1,184 @@
 # AniTaro - Anime Streaming Web App
 
-AniTaro is an anime streaming web application built with React, Vite, TypeScript, Tailwind CSS, and Supabase. It uses the **Kenjitsu API** (`https://kenjitsu.vercel.app`) as the primary anime data and streaming source, and the **AniList GraphQL API** for profile avatar images.
+AniTaro is an anime discovery and streaming client built with React 18, Vite, TypeScript,
+Tailwind CSS, shadcn/ui, TanStack Query and Supabase.
+
+**AniList is the catalog.** Every search result, list entry, route ID and piece of metadata comes
+from the AniList endpoints of the **Kenjitsu API** (`https://kenjitsu.vercel.app`). Streaming
+episodes, servers and sources come from a separate provider, resolved per title through AniList
+mappings. Kenjitsu is an unofficial, educational aggregator that does not host or distribute
+media; its documentation lives at <https://kenjitsu-documentation.vercel.app/docs>.
 
 ## Features
 
-- 🎬 **Anime Streaming** – Watch anime with sub/dub support via HLS
-- 🔍 **Search** – Search anime with instant suggestions
-- 📋 **Watchlist** – Track anime with status (watching, completed, plan to watch, dropped)
-- 💬 **Comments** – Comment on episodes with reactions, replies, and mentions
-- 🔔 **Notifications** – Get notified about replies, likes, mentions, and new episodes
-- 👤 **User Profiles** – Customizable profiles with anime character avatars from AniList
-- 🏠 **Rich Homepage** – Spotlight carousel, trending, top airing, most popular sections
-- 📱 **PWA Support** – Installable as a Progressive Web App
+- 🎬 **Streaming** — HLS and progressive sources, sub/dub/raw where the provider documents them
+- 🔍 **Search** — AniList search with debounced header suggestions and pagination
+- 🗂️ **Catalog** — AniList trending, popular, top rated, currently airing, upcoming, seasonal and airing-schedule views
+- 🔗 **Mapping-based playback** — AniList ID → provider ID → episodes, servers and sources
+- 📋 **Watchlist** — Supabase-backed status tracking, keyed by AniList ID
+- 💬 **Comments & notifications** — Supabase-backed per-episode discussions
+- 👤 **Profiles & auth** — Supabase auth with AniList-based avatar selection
+- ▶️ **Continue watching** — local progress keyed by AniList ID, remembering the provider and episode
+- 📱 **PWA support** — installable as a Progressive Web App
 
-## Tech Stack
+## Tech stack
 
-- **Frontend**: React 18, TypeScript, Vite, Tailwind CSS, shadcn/ui
-- **Backend**: Lovable Cloud (Supabase) – Database, Auth, Edge Functions, Storage
-- **Anime API**: [Kenjitsu API](https://kenjitsu.vercel.app) – Anime data, episodes, streaming sources
-- **Avatar API**: [AniList GraphQL API](https://graphql.anilist.co) – Character images for profile avatars
-- **Video Player**: ArtPlayer with HLS.js
+- **Frontend**: React 18, TypeScript, Vite, Tailwind CSS, shadcn/ui, TanStack Query
+- **Backend**: Supabase (database, auth, storage)
+- **Catalog**: [AniList](https://anilist.co) through the Kenjitsu API
+- **Streaming**: Anikoto, AnimeHeaven, Anipm, Anizone, KickAssAnime through the Kenjitsu API
+- **Video player**: ArtPlayer with HLS.js
 - **Animations**: Framer Motion
-- **Carousel**: Swiper.js
 
-## API Endpoints Used
+## Configuration
 
-### Kenjitsu API (via CORS proxy edge function)
-
-| Endpoint | Description |
+| Variable | Description |
 |---|---|
-| `/api/kaido/home` | Homepage data (spotlight, trending, top airing, etc.) |
-| `/api/kaido/anime/search?q=` | Search anime |
-| `/api/kaido/anime/suggestions?q=` | Search suggestions |
-| `/api/kaido/anime/category/:category` | Category listing (subbed, dubbed, popular, etc.) |
-| `/api/kaido/anime/genre/:genre` | Genre listing |
-| `/api/kaido/anime/recent/:status` | Recent anime (completed, added, updated) |
-| `/api/kaido/anime/:id` | Anime details + episodes |
-| `/api/kaido/episode/:id/servers` | Episode servers |
-| `/api/kaido/sources/:id` | Streaming sources |
+| `VITE_API_URL` | Kenjitsu base URL. Defaults to `https://kenjitsu.vercel.app`. |
+| `VITE_SUPABASE_URL` | Supabase project URL |
+| `VITE_SUPABASE_PUBLISHABLE_KEY` | Supabase publishable (anon) key |
+| `VITE_SUPABASE_PROJECT_ID` | Supabase project ID |
+| `VITE_STREAM_PROXY_URL` | Optional. Prefix used to route stream URLs through your own same-origin proxy. Leave unset to play API URLs directly. |
 
-### AniList GraphQL API
+No secret keys are used in client code. Copy `.env.example` to `.env` and fill in the Supabase
+values.
 
-Used to fetch top anime character images (sorted by favorites) for user profile avatar selection.
+## Kenjitsu integration
 
-## Setup Instructions
+All requests are centralised in `src/lib/kenjitsu/`:
 
-### Prerequisites
+| Module | Responsibility |
+|---|---|
+| `client.ts` | Base URL, `URL`/`URLSearchParams` construction, path encoding, timeout, abort, retry for safe GETs, `KenjitsuError` |
+| `types.ts` | Raw API payload types and UI-normalised models |
+| `anilist.ts` | AniList catalog, search, seasons, schedule, details, characters, related titles and provider mappings |
+| `normalize.ts` | Streaming normalisation (episodes, servers, sources) and AniList-based routes |
+| `anikoto.ts` | Anikoto streaming endpoints (episodes, servers, sources) |
+| `providers.ts` | Streaming-only adapters for all five providers |
+| `queries.ts` | TanStack Query keys including provider, endpoint and parameters |
 
-- Node.js 18+ and npm (or bun)
-- Supabase Account
-### Local Development
+`src/lib/api.ts` is the only surface the UI imports.
+
+### AniList catalog
+
+| Route | Used for |
+|---|---|
+| `GET /api/anilist/anime/search?q=&page=` | Search results |
+| `GET /api/anilist/anime/top/:category?page=` | `airing`, `trending`, `popular`, `upcoming`, `rating` |
+| `GET /api/anilist/seasons/:season/:year?page=` | Seasonal catalog (`WINTER`/`SPRING`/`SUMMER`/`FALL`) |
+| `GET /api/anilist/anime/:date/airingschedule?page=` | Airing schedule (`YYYY-MM-DD`) |
+| `GET /api/anilist/anime/:id` | Details, stats, studio, producers, genres |
+| `GET /api/anilist/anime/:id/characters` | Characters tab |
+| `GET /api/anilist/anime/:id/related` | Related titles |
+| `GET /api/anilist/anime/:id/mappings?provider=` | Provider-specific anime ID for one provider |
+
+AniList exposes no genre, A–Z or "recently updated" catalog routes, so those views are not
+offered. The catalog is top lists, seasons and the airing schedule only.
+
+### AniList → streaming mapping
+
+Playback never guesses an ID. For a given AniList ID the app queries
+`GET /api/anilist/anime/:id/mappings?provider=` for each supported provider and keeps the ones
+that resolve:
+
+```json
+{
+  "data": { "id": 154587, "title": { "romaji": "Sousou no Frieren" } },
+  "provider": {
+    "id": "frieren-beyond-journey-s-end-c6fbj",
+    "name": "Frieren: Beyond Journey's End",
+    "provider": "anikoto"
+  }
+}
+```
+
+- A `404` means "this provider has no match", so it is treated as an absent mapping, not an error.
+- The mapping's `provider.id` is used **only** with that provider's adapter.
+- Preference order when nothing has been chosen: Anikoto, KickAssAnime, Anizone, AnimeHeaven, Anipm.
+- The chosen provider is kept in `?provider=` and remembered locally; swapping providers clears the
+  episode selection because episode IDs are provider-specific.
+- The mappings endpoint accepts `kickassanime` (not `kaa`).
+
+### Streaming providers
+
+| Provider | Prefix | Routes implemented |
+|---|---|---|
+| Anikoto | `/api/anikoto` | `anime/:id` (episodes), `episode/:episodeId/servers` (sub/dub/raw), `sources/:episodeId?version=&server=` |
+| AnimeHeaven | `/api/animeheaven` | `anime/:id` (episodes included), `sources/:episodeId` (no query params) |
+| Anipm | `/api/anipm` | `anime/:id/episodes`, `sources/:episodeId?version=sub\|dub` |
+| Anizone | `/api/anizone` | `anime/:id` (episodes included), `sources/:episodeId` (no query params) |
+| KickAssAnime | `/api/kaa` | `anime/:id` (episodes included), `episode/:episodeId/servers` (composite ID, flat list), `sources/:episodeId` (no query params) |
+
+## Routes
+
+| Path | View |
+|---|---|
+| `/` | AniList home sections |
+| `/anime/:anilistId?provider=` | Details, provider selection, episodes, characters, related |
+| `/watch/:anilistId?provider=&ep=` | Player, provider switch, servers, sources, comments |
+| `/search?q=&page=` | AniList search |
+| `/category/airing`, `/category/trending`, `/category/popular`, `/category/upcoming`, `/category/rating` | AniList top lists |
+| `/category/season` | Current AniList season |
+| `/schedule?date=&page=` | Airing schedule for a chosen date |
+
+Pagination lives in the URL (`?page=`) for every paginated view.
+
+## Notes on the API contract
+
+- `lastPage` may be `null`; pagination derives `hasNextPage` defensively.
+- AniList list payloads omit `episodes` and `score` on some top lists; the UI renders only fields
+  the response actually contains rather than inventing values.
+- `intro`/`outro` ranges of `0`–`0` are treated as absent.
+- Sources are not assumed to be M3U8: `type`, `isM3u8` and the URL extension are all considered.
+- The server is always taken from the API response; no provider-specific server name is hard-coded.
+  Anikoto only forwards the documented `vidstream-2`, `hd-1` and `hd-2` values; other providers
+  expose no server parameter, so the UI does not offer a choice that would have no effect.
+- The API returns a `Referer` header hint. Browsers cannot set `Referer`, so it is surfaced in
+  `SourcesData.headers` for a deployment proxy instead of being faked.
+- Anipm documents sending `headers.Referer` as the **Origin** header, not as `Referer`.
+- Subtitles may be `.vtt`, `.srt` or `.ass`; the player passes the matching type instead of always
+  assuming VTT.
+- `/api/anilist/anime/:id/schedule` is documented but returns 404 on the live API; the working
+  documented airing route is `/api/anilist/anime/:date/airingschedule`.
+
+## Development
 
 ```sh
-# 1. Clone the repository
-git clone https://github.com/Manvith911/AniTaro
-
-# 2. Navigate to the project directory
-cd AniTaro
-
-# 3. Install dependencies
 npm install
-
-# 4. Start the development server
 npm run dev
 ```
 
-### Environment Variables
+Useful checks:
 
-Configure the following in Environment variables if hosted in vercel:
-| Variable | Description |
-|---|---|
-| `VITE_SUPABASE_URL` | Backend url |
-| `VITE_SUPABASE_PUBLISHABLE_KEY` | Backend public/anon key |
-| `VITE_SUPABASE_PROJECT_ID` | Backend project ID |
+```sh
+npm run lint
+npm run test
+npm run build
+```
 
-> **Note**: You do NOT need to set these manually when using Lovable. They are auto-provisioned.
+Live API smoke tests are opt-in because they need network access. They exercise the full
+AniList → mapping → episodes → sources flow:
 
-### Database Setup
+```sh
+KENJITSU_LIVE=1 npx vitest run src/lib/kenjitsu/__tests__/live.test.ts
+```
 
-The database schema is given in Migrations [AniTaro/supabase/migrations]. Key tables:
+## Database
 
-- **profiles** – User profiles (username, display name, avatar, bio, gender)
-- **watchlist** – User watchlist entries with status tracking
-- **comments** – Episode comments with threading support
-- **comment_reactions** – Like/dislike reactions on comments
-- **comment_mentions** – @mentions in comments
-- **notifications** – User notifications (replies, likes, mentions, new episodes)
-- **anime_subscriptions** – Subscribe to anime for new episode notifications
+The Supabase schema lives in `supabase/migrations`:
 
-All tables have Row Level Security (RLS) policies ensuring users can only access their own data.
+- `profiles` — user profiles
+- `watchlist` — watchlist entries and status (AniList ID in `anime_id`)
+- `comments`, `comment_reactions`, `comment_mentions` — threaded comments
+- `notifications` — replies, likes, mentions, new episodes
+- `anime_subscriptions` — new-episode notifications
 
-### Edge Functions
+All tables use Row Level Security. Continue-watching progress is stored locally under
+`continue_watching_v2`, keyed by AniList ID with the provider and provider episode ID stored
+alongside it, so it needs no schema change.
 
-Two edge functions handle API proxying:
+## Legal
 
-1. **cors-proxy** – Proxies requests to the Kenjitsu API to avoid CORS issues
-2. **m3u8-proxy** – Proxies HLS video streams with proper headers
-
-Deploy these in Supabase given here [AniTaro/supabase/functions]
-
-### Authentication
-
-- Email/password signup and login
-- Email confirmation required (configurable)
-- New users are redirected to the profile setup page after their first sign-in
-- Profile setup includes username, display name, gender, bio, and avatar selection
-
-## Deployment
-
-Open [AniTaro](https://anitaro.vercel.app)
-
-## License
-
-This project is for educational and personal use.
+Kenjitsu is an unofficial, educational aggregator and does not host or distribute media. This
+project does not download, rehost, store or DRM-bypass third-party video. Use it in compliance
+with applicable law and the terms of the API and upstream providers.

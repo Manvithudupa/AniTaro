@@ -1,61 +1,54 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
-import { Play, Captions, Mic } from "lucide-react";
-import type { Anime } from "@/lib/api";
+import { Play, Captions } from "lucide-react";
+import { animePath, type Anime } from "@/lib/api";
 
-interface TopAnimeListProps {
-  today: Anime[];
-  week: Anime[];
-  month: Anime[];
+interface TopAnimeTab {
+  key: string;
+  label: string;
+  animes: Anime[];
 }
 
-type Tab = "today" | "week" | "month";
+interface TopAnimeListProps {
+  tabs: TopAnimeTab[];
+  title?: string;
+}
 
-export default function TopAnimeList({ today, week, month }: TopAnimeListProps) {
-  const [activeTab, setActiveTab] = useState<Tab>("today");
+export default function TopAnimeList({ tabs, title = "Top 10" }: TopAnimeListProps) {
+  const availableTabs = tabs.filter((tab) => tab.animes.length > 0);
+  const [activeKey, setActiveKey] = useState(availableTabs[0]?.key);
 
-  const tabs: { key: Tab; label: string }[] = [
-    { key: "today", label: "Daily" },
-    { key: "week", label: "Weekly" },
-    { key: "month", label: "Monthly" },
-  ];
+  if (availableTabs.length === 0) return null;
 
-  const getAnimes = () => {
-    switch (activeTab) {
-      case "today": return today;
-      case "week": return week;
-      case "month": return month;
-    }
-  };
-
-  const animes = getAnimes();
-
-  if (animes.length === 0) return null;
+  const activeTab = availableTabs.find((tab) => tab.key === activeKey) ?? availableTabs[0];
+  const animes = activeTab.animes;
 
   return (
     <section className="py-8">
       <div className="flex items-center justify-between mb-6">
-        <h2 className="text-2xl font-bold">Top 10</h2>
-        <div className="flex items-center gap-1 p-1 bg-muted rounded-lg">
-          {tabs.map((tab) => (
-            <button
-              key={tab.key}
-              onClick={() => setActiveTab(tab.key)}
-              className={`px-4 py-2 text-sm font-medium rounded-md transition-colors ${
-                activeTab === tab.key
-                  ? "bg-primary text-primary-foreground"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+        <h2 className="text-2xl font-bold">{title}</h2>
+        {availableTabs.length > 1 && (
+          <div className="flex items-center gap-1 p-1 bg-muted rounded-lg">
+            {availableTabs.map((tab) => (
+              <button
+                key={tab.key}
+                onClick={() => setActiveKey(tab.key)}
+                className={`px-4 py-2 text-sm font-medium rounded-md transition-colors ${
+                  activeTab.key === tab.key
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       <motion.div
-        key={activeTab}
+        key={activeTab.key}
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.3 }}
@@ -64,7 +57,7 @@ export default function TopAnimeList({ today, week, month }: TopAnimeListProps) 
         {animes.slice(0, 10).map((anime, index) => (
           <Link
             key={anime.id}
-            to={`/anime/${anime.id}`}
+            to={animePath(anime)}
             className="group flex items-center gap-4 p-3 rounded-xl bg-card hover:bg-muted/50 transition-colors"
           >
             {/* Rank */}
@@ -96,18 +89,13 @@ export default function TopAnimeList({ today, week, month }: TopAnimeListProps) 
                 {anime.name}
               </h3>
               <div className="flex items-center gap-3 mt-1">
-                {anime.episodes?.sub && (
+                {anime.totalEpisodes && (
                   <div className="flex items-center gap-1 text-xs text-muted-foreground">
                     <Captions className="w-3 h-3 text-primary" />
-                    <span>{anime.episodes.sub}</span>
+                    <span>{anime.totalEpisodes} episodes</span>
                   </div>
                 )}
-                {anime.episodes?.dub && (
-                  <div className="flex items-center gap-1 text-xs text-muted-foreground">
-                    <Mic className="w-3 h-3 text-secondary" />
-                    <span>{anime.episodes.dub}</span>
-                  </div>
-                )}
+                {anime.type && <span className="text-xs text-muted-foreground">{anime.type}</span>}
               </div>
             </div>
           </Link>

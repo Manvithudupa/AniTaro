@@ -1,7 +1,19 @@
-import { useEffect, useState, useRef, useCallback } from "react";
-import { useParams, Link } from "react-router-dom";
-
-import { ChevronLeft, ChevronRight, Captions, Mic, Radio, Settings, Search, Play, SkipForward, FastForward } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useParams, Link, useSearchParams } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Captions,
+  Mic,
+  Radio,
+  Settings,
+  Search,
+  Play,
+  SkipForward,
+  FastForward,
+  AlertTriangle,
+} from "lucide-react";
 import { motion } from "framer-motion";
 import Header from "@/components/layout/Header";
 import VideoPlayer from "@/components/player/VideoPlayer";
@@ -11,34 +23,43 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
-  getAnimeDetails,
-  getAnimeEpisodes,
-  getEpisodeServers,
-  getEpisodeSources,
-  type AnimeDetails,
-  type EpisodeData,
-  type ServersData,
-  type SourcesData,
+  animePath,
+  describeKenjitsuError,
+  getAniListAnime,
+  getAniListMappings,
+  getProviderAdapter,
+  isStreamingProviderId,
+  resolveSelectedServer,
+  type AnimeVersion,
+  type Server,
 } from "@/lib/api";
+import { kenjitsuKeys } from "@/lib/kenjitsu/queries";
 import { setContinueWatching } from "@/hooks/useContinueWatching";
 
-type Version = "sub" | "dub" | "raw";
+const VERSION_ICONS: Record<AnimeVersion, typeof Captions> = {
+  sub: Captions,
+  dub: Mic,
+  raw: Radio,
+};
+
+const PROVIDER_STORAGE_KEY = "streaming_provider";
+
+function readPreferredProvider(): string | null {
+  try {
+    return localStorage.getItem(PROVIDER_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
 
 export default function WatchPage() {
   const { id } = useParams<{ id: string }>();
-  const [animeData, setAnimeData] = useState<AnimeDetails | null>(null);
-  const [episodesData, setEpisodesData] = useState<EpisodeData | null>(null);
-  const [servers, setServers] = useState<ServersData | null>(null);
-  const [sources, setSources] = useState<SourcesData | null>(null);
-  const [currentEpisode, setCurrentEpisode] = useState<string | null>(null);
-  const [currentEpisodeNumber, setCurrentEpisodeNumber] = useState(1);
-  const [version, setVersion] = useState<Version>("sub");
-  const [selectedServer, setSelectedServer] = useState<string>("vidcloud");
-  const [loading, setLoading] = useState(true);
-  const [sourcesLoading, setSourcesLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const [version, setVersion] = useState<AnimeVersion>("sub");
+  const [selectedServer, setSelectedServer] = useState<string | undefined>(undefined);
+  const [sourceError, setSourceError] = useState<string | null>(null);
   const [episodeSearch, setEpisodeSearch] = useState("");
   const playerRef = useRef<HTMLDivElement>(null);
   const [playerHeight, setPlayerHeight] = useState<number | null>(null);
@@ -46,346 +67,406 @@ export default function WatchPage() {
   const [autoSkipIntro, setAutoSkipIntro] = useState(() => localStorage.getItem("player_autoskip") === "true");
   const [autoNext, setAutoNext] = useState(() => localStorage.getItem("player_autonext") === "true");
 
-  // Persist settings
-  useEffect(() => { localStorage.setItem("player_autoplay", String(autoplay)); }, [autoplay]);
-  useEffect(() => { localStorage.setItem("player_autoskip", String(autoSkipIntro)); }, [autoSkipIntro]);
-  useEffect(() => { localStorage.setItem("player_autonext", String(autoNext)); }, [autoNext]);
-
-  const handleAutoNext = useCallback(() => {
-    if (!episodesData) return;
-    const currentIndex = episodesData.episodes.findIndex(ep => ep.episodeId === currentEpisode);
-    if (currentIndex < episodesData.episodes.length - 1) {
-      const nextEp = episodesData.episodes[currentIndex + 1];
-      handleEpisodeChange(nextEp.episodeId, nextEp.number);
-    }
-  }, [episodesData, currentEpisode]);
-
-  // Fetch anime and episodes data
   useEffect(() => {
-    async function fetchData() {
-      if (!id) return;
-      setLoading(true);
-      try {
-        const [anime, episodes] = await Promise.all([
-          getAnimeDetails(id),
-          getAnimeEpisodes(id),
-        ]);
-        setAnimeData(anime);
-        setEpisodesData(episodes);
-        
-        // Set first episode
-        if (episodes.episodes.length > 0) {
-          const firstEp = episodes.episodes[0];
-          setCurrentEpisode(firstEp.episodeId);
-          setCurrentEpisodeNumber(firstEp.number);
-          setContinueWatching({
-            animeId: id,
-            animeName: anime.anime.info.name,
-            animePoster: anime.anime.info.poster,
-            episodeId: firstEp.episodeId,
-            episodeNumber: firstEp.number,
-            timestamp: Date.now(),
-          });
-        }
-      } catch (err) {
-        console.error("Failed to fetch watch data:", err);
-        setError("Failed to load anime data.");
-      } finally {
-        setLoading(false);
-      }
-    }
-    fetchData();
-  }, [id]);
-
-  // Fetch servers when episode changes
+    localStorage.setItem("player_autoplay", String(autoplay));
+  }, [autoplay]);
   useEffect(() => {
-    async function fetchServers() {
-      if (!currentEpisode) return;
-      try {
-        const serversData = await getEpisodeServers(currentEpisode);
-        setServers(serversData);
-        
-        // Auto-select first available server
-        const versionServers = version === "sub" 
-          ? serversData.sub 
-          : version === "dub" 
-          ? serversData.dub 
-          : serversData.raw;
-        
-        if (versionServers && versionServers.length > 0) {
-          // Prefer servers that are known to be more reliable.
-          // (We can still let users manually switch to any server below.)
-          const preferredOrder = ["vidcloud", "vidstreaming", "streamtape", "filemoon"];
-          const normalized = versionServers.map((s) => s.serverName.toLowerCase());
-          const preferred = preferredOrder.find((name) => normalized.includes(name));
-          setSelectedServer(preferred ?? normalized[0]);
-        }
-      } catch (err) {
-        console.error("Failed to fetch servers:", err);
-      }
-    }
-    fetchServers();
-  }, [currentEpisode, version]);
-
-  // Fetch sources when server changes
+    localStorage.setItem("player_autoskip", String(autoSkipIntro));
+  }, [autoSkipIntro]);
   useEffect(() => {
-    async function fetchSources() {
-      if (!currentEpisode || !selectedServer) return;
-      setSourcesLoading(true);
-      try {
-        const sourcesData = await getEpisodeSources(currentEpisode, version, selectedServer);
-        setSources(sourcesData);
-      } catch (err) {
-        console.error("Failed to fetch sources:", err);
-        setSources(null);
-      } finally {
-        setSourcesLoading(false);
-      }
-    }
-    fetchSources();
-  }, [currentEpisode, version, selectedServer]);
+    localStorage.setItem("player_autonext", String(autoNext));
+  }, [autoNext]);
 
-  const handleEpisodeChange = (episodeId: string, episodeNumber: number) => {
-    setCurrentEpisode(episodeId);
-    setCurrentEpisodeNumber(episodeNumber);
-    // Save to continue watching
-    if (id && animeData) {
-      setContinueWatching({
-        animeId: id,
-        animeName: animeData.anime.info.name,
-        animePoster: animeData.anime.info.poster,
-        episodeId,
-        episodeNumber,
-        timestamp: Date.now(),
-      });
+  const metadataQuery = useQuery({
+    queryKey: kenjitsuKeys.anilistDetails(id ?? ""),
+    queryFn: ({ signal }) => getAniListAnime(id!, signal),
+    enabled: !!id,
+    retry: 1,
+  });
+
+  const mappingsQuery = useQuery({
+    queryKey: kenjitsuKeys.anilistMappings(id ?? ""),
+    queryFn: ({ signal }) => getAniListMappings(id!, signal),
+    enabled: !!id,
+    retry: 1,
+    staleTime: 30 * 60 * 1000,
+  });
+
+  const mappings = useMemo(() => mappingsQuery.data ?? [], [mappingsQuery.data]);
+
+  const selectedMapping = useMemo(() => {
+    const providerParam = searchParams.get("provider");
+    const stored = readPreferredProvider();
+    return (
+      mappings.find((mapping) => mapping.provider === providerParam) ??
+      mappings.find((mapping) => mapping.provider === stored) ??
+      mappings[0]
+    );
+  }, [mappings, searchParams]);
+
+  const provider = selectedMapping?.provider;
+  const adapter = provider ? getProviderAdapter(provider) : null;
+
+  const episodesQuery = useQuery({
+    queryKey: kenjitsuKeys.episodes(provider ?? "anikoto", selectedMapping?.id ?? ""),
+    queryFn: ({ signal }) => getProviderAdapter(provider!).episodes(selectedMapping!.id, signal),
+    enabled: !!provider && !!selectedMapping,
+    retry: 1,
+  });
+
+  const metadata = metadataQuery.data;
+  const episodes = useMemo(() => episodesQuery.data?.episodes ?? [], [episodesQuery.data]);
+
+  const episodeParam = searchParams.get("ep");
+  const currentEpisode = useMemo(
+    () => episodes.find((episode) => episode.episodeId === episodeParam) ?? episodes[0],
+    [episodes, episodeParam]
+  );
+
+  const serversQuery = useQuery({
+    queryKey: kenjitsuKeys.servers(provider ?? "anikoto", currentEpisode?.episodeId ?? ""),
+    queryFn: ({ signal }) =>
+      getProviderAdapter(provider!).servers!(currentEpisode!.episodeId, signal),
+    enabled: !!provider && !!currentEpisode && !!adapter?.servers,
+    retry: 0,
+  });
+
+  const servers = serversQuery.data;
+
+  const availableVersions = useMemo<AnimeVersion[]>(() => {
+    if (!adapter || adapter.versions.length === 0) return [];
+    if (servers) {
+      return adapter.versions.filter((candidate) => (servers[candidate] ?? []).length > 0);
     }
+    return adapter.versions.filter((candidate) => {
+      if (candidate === "sub") return currentEpisode?.hasSub !== false;
+      if (candidate === "dub") return currentEpisode?.hasDub === true;
+      if (candidate === "raw") return currentEpisode?.hasSub === false && currentEpisode?.hasDub === false;
+      return false;
+    });
+  }, [adapter, servers, currentEpisode]);
+
+  const effectiveVersion: AnimeVersion | undefined = !adapter || adapter.versions.length === 0
+    ? undefined
+    : availableVersions.includes(version)
+      ? version
+      : availableVersions[0];
+
+  const versionServers: Server[] = servers && effectiveVersion ? servers[effectiveVersion] ?? [] : [];
+
+  useEffect(() => {
+    setSelectedServer((current) => resolveSelectedServer(versionServers, current));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [servers, effectiveVersion]);
+
+  const sourcesQuery = useQuery({
+    queryKey: kenjitsuKeys.sources(
+      provider ?? "anikoto",
+      currentEpisode?.episodeId ?? "",
+      effectiveVersion,
+      selectedServer
+    ),
+    queryFn: ({ signal }) =>
+      getProviderAdapter(provider!).sources(
+        currentEpisode!.episodeId,
+        { version: effectiveVersion, server: selectedServer },
+        signal
+      ),
+    // Wait for the servers request to settle before requesting sources so the
+    // first source request already uses the server the API returned.
+    enabled: !!provider && !!currentEpisode && (!adapter?.hasServers || serversQuery.isFetched),
+    retry: 0,
+  });
+
+  useEffect(() => {
+    setSourceError(null);
+  }, [currentEpisode?.episodeId, effectiveVersion, selectedServer]);
+
+  // Persist progress keyed by AniList id; the provider is stored alongside it.
+  useEffect(() => {
+    if (!id || !metadata || !currentEpisode || !provider) return;
+    setContinueWatching({
+      provider,
+      animeId: id,
+      animeName: metadata.name,
+      animePoster: metadata.poster,
+      episodeId: currentEpisode.episodeId,
+      episodeNumber: currentEpisode.number,
+      timestamp: Date.now(),
+    });
+  }, [id, metadata, currentEpisode, provider]);
+
+  const selectEpisode = (episodeId: string) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (provider) next.set("provider", provider);
+      next.set("ep", episodeId);
+      return next;
+    });
   };
 
-  const goToPreviousEpisode = () => {
-    if (!episodesData) return;
-    const currentIndex = episodesData.episodes.findIndex(ep => ep.episodeId === currentEpisode);
-    if (currentIndex > 0) {
-      const prevEp = episodesData.episodes[currentIndex - 1];
-      handleEpisodeChange(prevEp.episodeId, prevEp.number);
+  const changeProvider = (nextProvider: string) => {
+    if (!isStreamingProviderId(nextProvider)) return;
+    try {
+      localStorage.setItem(PROVIDER_STORAGE_KEY, nextProvider);
+    } catch {
+      // Storage can be unavailable in private modes; the URL param still works.
     }
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set("provider", nextProvider);
+      // Episode IDs are provider-specific, so the old selection must be dropped.
+      next.delete("ep");
+      return next;
+    });
+  };
+
+  const currentIndex = currentEpisode
+    ? episodes.findIndex((episode) => episode.episodeId === currentEpisode.episodeId)
+    : -1;
+
+  const goToPreviousEpisode = () => {
+    if (currentIndex > 0) selectEpisode(episodes[currentIndex - 1].episodeId);
   };
 
   const goToNextEpisode = () => {
-    if (!episodesData) return;
-    const currentIndex = episodesData.episodes.findIndex(ep => ep.episodeId === currentEpisode);
-    if (currentIndex < episodesData.episodes.length - 1) {
-      const nextEp = episodesData.episodes[currentIndex + 1];
-      handleEpisodeChange(nextEp.episodeId, nextEp.number);
+    if (currentIndex >= 0 && currentIndex < episodes.length - 1) {
+      selectEpisode(episodes[currentIndex + 1].episodeId);
     }
   };
 
-  const getVersionServers = () => {
-    if (!servers) return [];
-    return version === "sub" ? servers.sub : version === "dub" ? servers.dub : servers.raw;
-  };
-
-  const filteredEpisodes = episodesData?.episodes.filter(ep => {
-    if (!episodeSearch.trim()) return true;
-    const q = episodeSearch.trim().toLowerCase();
-    return (
-      String(ep.number).includes(q) ||
-      ep.title?.toLowerCase().includes(q)
-    );
-  }) || [];
-
-  // Measure player height
   useEffect(() => {
     if (!playerRef.current) return;
-    const observer = new ResizeObserver(entries => {
-      for (const entry of entries) {
-        setPlayerHeight(entry.contentRect.height);
-      }
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) setPlayerHeight(entry.contentRect.height);
     });
     observer.observe(playerRef.current);
     return () => observer.disconnect();
-  }, [sourcesLoading, sources]);
+  }, [sourcesQuery.isLoading, sourcesQuery.data]);
 
-  if (loading) {
+  const filteredEpisodes = episodes.filter((episode) => {
+    if (!episodeSearch.trim()) return true;
+    const query = episodeSearch.trim().toLowerCase();
+    return String(episode.number).includes(query) || episode.title?.toLowerCase().includes(query);
+  });
+
+  if (!id) {
+    return <WatchError message="No anime was selected." />;
+  }
+
+  if (metadataQuery.isLoading || mappingsQuery.isLoading) {
+    return <WatchSkeleton />;
+  }
+
+  if (metadataQuery.error || !metadataQuery.data) {
     return (
-      <div className="min-h-screen bg-background">
-        <Header />
-        <div className="pt-20">
-          <div className="container mx-auto px-4 py-4 animate-fade-in">
-            <div className="flex items-center gap-2 mb-4">
-              <div className="h-4 w-12 shimmer rounded" />
-              <div className="h-4 w-4 shimmer rounded" />
-              <div className="h-4 w-32 shimmer rounded" />
-            </div>
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 lg:gap-8">
-              <div className="lg:col-span-2 space-y-4">
-                <div className="aspect-video shimmer rounded-xl" />
-                <div className="flex justify-between">
-                  <div className="h-10 w-28 shimmer rounded-lg" />
-                  <div className="h-5 w-24 shimmer rounded self-center" />
-                  <div className="h-10 w-28 shimmer rounded-lg" />
-                </div>
-                <div className="p-4 bg-card rounded-xl space-y-3">
-                  <div className="h-5 w-20 shimmer rounded" />
-                  <div className="flex gap-2">
-                    <div className="h-8 w-16 shimmer rounded-lg" />
-                    <div className="h-8 w-16 shimmer rounded-lg" />
-                  </div>
-                </div>
-              </div>
-              <div className="lg:col-span-1">
-                <div className="h-7 w-24 shimmer rounded-lg mb-4" />
-                <div className="bg-card rounded-xl p-3 space-y-2">
-                  <div className="h-10 shimmer rounded-lg" />
-                  {Array.from({ length: 6 }).map((_, i) => (
-                    <div key={i} className="h-12 shimmer rounded-lg" />
-                  ))}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
+      <WatchError
+        message={metadataQuery.error ? describeKenjitsuError(metadataQuery.error) : "Failed to load anime."}
+        onRetry={() => metadataQuery.refetch()}
+      />
     );
   }
 
-  if (error || !animeData) {
+  if (mappingsQuery.error) {
     return (
-      <div className="min-h-screen bg-background">
-        <Header />
-        <div className="pt-16">
-          <ErrorState message={error || "Failed to load anime."} onRetry={() => window.location.reload()} />
-        </div>
-      </div>
+      <WatchError
+        message={describeKenjitsuError(mappingsQuery.error)}
+        onRetry={() => mappingsQuery.refetch()}
+      />
     );
   }
 
-  const { anime } = animeData;
+  if (!selectedMapping || !provider || !adapter) {
+    return (
+      <WatchError message="No streaming provider currently maps to this AniList title." />
+    );
+  }
+
+  if (episodesQuery.isLoading) {
+    return <WatchSkeleton />;
+  }
+
+  if (episodesQuery.error) {
+    return (
+      <WatchError
+        message={describeKenjitsuError(episodesQuery.error)}
+        onRetry={() => episodesQuery.refetch()}
+      />
+    );
+  }
+
+  // Stored as the plain AniList ID so notification links (/watch/:id) stay valid.
+  const commentAnimeId = id;
+  const providerLabel = adapter.label;
 
   return (
     <div className="min-h-screen bg-background">
       <Header />
-      
+
       <main className="pt-20 pb-16">
         <div className="container mx-auto px-4">
-          {/* Breadcrumb */}
           <div className="flex items-center gap-2 text-sm text-muted-foreground mb-4">
-            <Link to="/" className="hover:text-primary">Home</Link>
+            <Link to="/" className="hover:text-primary">
+              Home
+            </Link>
             <ChevronRight className="w-4 h-4" />
-            <Link to={`/anime/${id}`} className="hover:text-primary">{anime.info.name}</Link>
+            <Link to={animePath({ id })} className="hover:text-primary line-clamp-1">
+              {metadata.name}
+            </Link>
             <ChevronRight className="w-4 h-4" />
-            <span className="text-foreground">Episode {currentEpisodeNumber}</span>
+            <span className="text-foreground">
+              {currentEpisode ? `Episode ${currentEpisode.number}` : "No episodes"}
+            </span>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 lg:gap-8">
-            {/* Player Section */}
             <div className="lg:col-span-2 space-y-4">
               <div ref={playerRef}>
-              {/* Video Player */}
-              {sourcesLoading ? (
-                <div className="aspect-video bg-muted rounded-xl flex items-center justify-center">
-                  <div className="flex flex-col items-center gap-4">
-                    <div className="w-12 h-12 border-4 border-primary border-t-transparent rounded-full animate-spin" />
-                    <p className="text-muted-foreground">Loading video...</p>
+                {!currentEpisode ? (
+                  <div className="aspect-video bg-muted rounded-xl flex items-center justify-center">
+                    <p className="text-muted-foreground">No episodes are available for this title.</p>
                   </div>
-                </div>
-              ) : sources ? (
-                <VideoPlayer
-                  sources={sources}
-                  autoplay={autoplay}
-                  autoSkipIntro={autoSkipIntro}
-                  autoNext={autoNext}
-                  onEnded={handleAutoNext}
-                />
-              ) : (
-                <div className="aspect-video bg-muted rounded-xl flex items-center justify-center">
-                  <p className="text-muted-foreground">No sources available</p>
-                </div>
-              )}
+                ) : sourcesQuery.isLoading || (adapter.hasServers && serversQuery.isLoading) ? (
+                  <div className="aspect-video bg-muted rounded-xl flex items-center justify-center">
+                    <div className="flex flex-col items-center gap-4">
+                      <div className="w-12 h-12 border-4 border-primary border-t-transparent rounded-full animate-spin" />
+                      <p className="text-muted-foreground">Loading video...</p>
+                    </div>
+                  </div>
+                ) : sourcesQuery.error ? (
+                  <div className="aspect-video bg-muted rounded-xl flex flex-col items-center justify-center gap-3 p-6 text-center">
+                    <AlertTriangle className="w-8 h-8 text-warning" />
+                    <p className="text-muted-foreground">{describeKenjitsuError(sourcesQuery.error)}</p>
+                    <Button variant="outline" size="sm" onClick={() => sourcesQuery.refetch()}>
+                      Retry source
+                    </Button>
+                  </div>
+                ) : sourcesQuery.data && sourcesQuery.data.sources.length > 0 ? (
+                  <>
+                    <VideoPlayer
+                      key={`${currentEpisode.episodeId}:${effectiveVersion ?? "default"}:${selectedServer ?? "default"}`}
+                      sources={sourcesQuery.data}
+                      autoplay={autoplay}
+                      autoSkipIntro={autoSkipIntro}
+                      autoNext={autoNext}
+                      onEnded={goToNextEpisode}
+                      onSourceError={setSourceError}
+                    />
+                    {sourceError && (
+                      <p className="text-sm text-warning flex items-center gap-2">
+                        <AlertTriangle className="w-4 h-4" />
+                        {sourceError}
+                      </p>
+                    )}
+                    {sourcesQuery.data.note && (
+                      <p className="text-xs text-muted-foreground">{sourcesQuery.data.note}</p>
+                    )}
+                  </>
+                ) : (
+                  <div className="aspect-video bg-muted rounded-xl flex flex-col items-center justify-center gap-3 p-6 text-center">
+                    <p className="text-muted-foreground">No sources available for this episode.</p>
+                    <p className="text-xs text-muted-foreground">
+                      Try another server, version or streaming source below.
+                    </p>
+                  </div>
+                )}
               </div>
 
-              {/* Episode Navigation */}
               <div className="flex items-center justify-between">
-                <Button
-                  variant="outline"
-                  onClick={goToPreviousEpisode}
-                  disabled={!episodesData || episodesData.episodes.findIndex(ep => ep.episodeId === currentEpisode) === 0}
-                >
+                <Button variant="outline" onClick={goToPreviousEpisode} disabled={currentIndex <= 0}>
                   <ChevronLeft className="w-4 h-4 mr-1" />
                   Previous
                 </Button>
                 <span className="text-sm text-muted-foreground">
-                  Episode {currentEpisodeNumber} of {episodesData?.totalEpisodes || 0}
+                  Episode {currentEpisode?.number ?? 0} of {episodes.length}
                 </span>
                 <Button
                   variant="outline"
                   onClick={goToNextEpisode}
-                  disabled={!episodesData || episodesData.episodes.findIndex(ep => ep.episodeId === currentEpisode) === episodesData.episodes.length - 1}
+                  disabled={currentIndex < 0 || currentIndex >= episodes.length - 1}
                 >
                   Next
                   <ChevronRight className="w-4 h-4 ml-1" />
                 </Button>
               </div>
 
-              {/* Version & Server Selection */}
               <div className="p-4 bg-card rounded-xl space-y-4">
-                {/* Version Tabs */}
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-sm font-medium">Streaming source:</span>
+                  <span className="text-sm text-muted-foreground">{providerLabel}</span>
+                </div>
+
+                {mappings.length > 1 && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-medium text-muted-foreground">Change:</span>
+                    {mappings.map((mapping) => (
+                      <Button
+                        key={mapping.provider}
+                        variant={mapping.provider === provider ? "default" : "outline"}
+                        size="sm"
+                        onClick={() => changeProvider(mapping.provider)}
+                      >
+                        {getProviderAdapter(mapping.provider).label}
+                      </Button>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2 flex-wrap">
                   <Settings className="w-4 h-4 text-muted-foreground" />
                   <span className="text-sm font-medium">Version:</span>
-                  <div className="flex gap-2">
-                    {servers?.sub && servers.sub.length > 0 && (
-                      <Button
-                        variant={version === "sub" ? "default" : "outline"}
-                        size="sm"
-                        onClick={() => setVersion("sub")}
-                        className="gap-1"
-                      >
-                        <Captions className="w-4 h-4" />
-                        Sub
-                      </Button>
-                    )}
-                    {servers?.dub && servers.dub.length > 0 && (
-                      <Button
-                        variant={version === "dub" ? "default" : "outline"}
-                        size="sm"
-                        onClick={() => setVersion("dub")}
-                        className="gap-1"
-                      >
-                        <Mic className="w-4 h-4" />
-                        Dub
-                      </Button>
-                    )}
-                    {servers?.raw && servers.raw.length > 0 && (
-                      <Button
-                        variant={version === "raw" ? "default" : "outline"}
-                        size="sm"
-                        onClick={() => setVersion("raw")}
-                        className="gap-1"
-                      >
-                        <Radio className="w-4 h-4" />
-                        Raw
-                      </Button>
+                  {adapter.versions.length === 0 ? (
+                    <span className="text-sm text-muted-foreground">
+                      This provider serves a single version.
+                    </span>
+                  ) : availableVersions.length === 0 ? (
+                    <span className="text-sm text-muted-foreground">Loading versions...</span>
+                  ) : (
+                    availableVersions.map((candidate) => {
+                      const Icon = VERSION_ICONS[candidate];
+                      return (
+                        <Button
+                          key={candidate}
+                          variant={effectiveVersion === candidate ? "default" : "outline"}
+                          size="sm"
+                          onClick={() => setVersion(candidate)}
+                          className="gap-1 capitalize"
+                        >
+                          <Icon className="w-4 h-4" />
+                          {candidate}
+                        </Button>
+                      );
+                    })
+                  )}
+                </div>
+
+                {adapter.hasServers && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-medium text-muted-foreground">Server:</span>
+                    {serversQuery.isLoading ? (
+                      <span className="text-sm text-muted-foreground">Loading servers...</span>
+                    ) : serversQuery.error ? (
+                      <span className="text-sm text-muted-foreground">
+                        Servers unavailable — using the provider default.
+                      </span>
+                    ) : versionServers.length === 0 ? (
+                      <span className="text-sm text-muted-foreground">No servers returned for this version.</span>
+                    ) : (
+                      versionServers.map((server) => (
+                        <Button
+                          key={`${server.serverId}-${server.serverName}`}
+                          variant={selectedServer === server.serverName ? "default" : "outline"}
+                          size="sm"
+                          onClick={() => setSelectedServer(server.serverName)}
+                        >
+                          {server.serverName}
+                        </Button>
+                      ))
                     )}
                   </div>
-                </div>
-
-                {/* Server Selection */}
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-medium text-muted-foreground">Server:</span>
-                  {getVersionServers().map((server) => (
-                    <Button
-                      key={server.serverId}
-                      variant={selectedServer === server.serverName.toLowerCase() ? "default" : "outline"}
-                      size="sm"
-                      onClick={() => setSelectedServer(server.serverName.toLowerCase())}
-                    >
-                      {server.serverName}
-                    </Button>
-                  ))}
-                </div>
+                )}
               </div>
 
-              {/* Player Settings */}
               <div className="p-4 bg-card rounded-xl space-y-3">
                 <div className="flex items-center gap-2 mb-2">
                   <Settings className="w-4 h-4 text-muted-foreground" />
@@ -416,17 +497,17 @@ export default function WatchPage() {
               <div className="p-4 bg-card rounded-xl">
                 <div className="flex gap-4">
                   <img
-                    src={anime.info.poster}
-                    alt={anime.info.name}
+                    src={metadata.poster}
+                    alt={metadata.name}
                     className="w-24 h-32 object-cover rounded-lg"
                   />
                   <div>
-                    <h1 className="text-xl font-bold">{anime.info.name}</h1>
+                    <h1 className="text-xl font-bold">{metadata.name}</h1>
                     <p className="text-sm text-muted-foreground line-clamp-3 mt-2">
-                      {anime.info.description}
+                      {metadata.description.replace(/<[^>]*>/g, "")}
                     </p>
                     <Link
-                      to={`/anime/${id}`}
+                      to={animePath({ id })}
                       className="text-sm text-primary hover:underline mt-2 inline-block"
                     >
                       View Details
@@ -435,19 +516,16 @@ export default function WatchPage() {
                 </div>
               </div>
 
-              {/* Comments Section */}
-              <CommentSection episodeId={currentEpisode || ""} animeId={id || ""} />
+              <CommentSection episodeId={currentEpisode?.episodeId ?? ""} animeId={commentAnimeId} />
             </div>
 
-            {/* Episodes List */}
             <div className="lg:col-span-1">
               <div className="sticky top-24">
                 <h2 className="text-xl font-bold mb-4">Episodes</h2>
                 <div
                   className="bg-card rounded-xl flex flex-col"
-                  style={playerHeight && window.innerWidth >= 1024 ? { height: `${playerHeight}px` } : { maxHeight: '500px' }}
+                  style={playerHeight && window.innerWidth >= 1024 ? { height: `${playerHeight}px` } : { maxHeight: "500px" }}
                 >
-                  {/* Episode Search */}
                   <div className="p-3 border-b border-border/50">
                     <div className="relative">
                       <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
@@ -455,7 +533,7 @@ export default function WatchPage() {
                         type="text"
                         placeholder="Search episode..."
                         value={episodeSearch}
-                        onChange={(e) => setEpisodeSearch(e.target.value)}
+                        onChange={(event) => setEpisodeSearch(event.target.value)}
                         className="pl-9 bg-muted/50 border-border/50 h-9"
                       />
                     </div>
@@ -464,27 +542,24 @@ export default function WatchPage() {
                     {filteredEpisodes.map((episode) => (
                       <motion.button
                         key={episode.episodeId}
-                        onClick={() => handleEpisodeChange(episode.episodeId, episode.number)}
+                        onClick={() => selectEpisode(episode.episodeId)}
                         className={`w-full text-left p-3 rounded-lg transition-colors ${
-                          currentEpisode === episode.episodeId
+                          currentEpisode?.episodeId === episode.episodeId
                             ? "bg-primary/20 text-primary border border-primary/50"
                             : "hover:bg-muted"
-                        } ${episode.isFiller ? "border-l-4 border-l-warning" : ""}`}
+                        }`}
                         whileHover={{ scale: 1.02 }}
                         whileTap={{ scale: 0.98 }}
                       >
                         <div className="flex items-center justify-between">
                           <span className="font-medium">Episode {episode.number}</span>
-                          {episode.isFiller && (
-                            <span className="text-xs px-2 py-0.5 bg-warning/20 text-warning rounded">
-                              Filler
-                            </span>
-                          )}
+                          <div className="flex items-center gap-1.5">
+                            {episode.hasSub && <Captions className="w-3.5 h-3.5 text-primary" />}
+                            {episode.hasDub && <Mic className="w-3.5 h-3.5 text-secondary" />}
+                          </div>
                         </div>
                         {episode.title && episode.title !== `Episode ${episode.number}` && (
-                          <p className="text-sm text-muted-foreground line-clamp-1 mt-1">
-                            {episode.title}
-                          </p>
+                          <p className="text-sm text-muted-foreground line-clamp-1 mt-1">{episode.title}</p>
                         )}
                       </motion.button>
                     ))}
@@ -498,6 +573,60 @@ export default function WatchPage() {
           </div>
         </div>
       </main>
+    </div>
+  );
+}
+
+function WatchError({ message, onRetry }: { message: string; onRetry?: () => void }) {
+  return (
+    <div className="min-h-screen bg-background">
+      <Header />
+      <div className="pt-16">
+        <ErrorState message={message} onRetry={onRetry} />
+      </div>
+    </div>
+  );
+}
+
+function WatchSkeleton() {
+  return (
+    <div className="min-h-screen bg-background">
+      <Header />
+      <div className="pt-20">
+        <div className="container mx-auto px-4 py-4 animate-fade-in">
+          <div className="flex items-center gap-2 mb-4">
+            <div className="h-4 w-12 shimmer rounded" />
+            <div className="h-4 w-4 shimmer rounded" />
+            <div className="h-4 w-32 shimmer rounded" />
+          </div>
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 lg:gap-8">
+            <div className="lg:col-span-2 space-y-4">
+              <div className="aspect-video shimmer rounded-xl" />
+              <div className="flex justify-between">
+                <div className="h-10 w-28 shimmer rounded-lg" />
+                <div className="h-5 w-24 shimmer rounded self-center" />
+                <div className="h-10 w-28 shimmer rounded-lg" />
+              </div>
+              <div className="p-4 bg-card rounded-xl space-y-3">
+                <div className="h-5 w-20 shimmer rounded" />
+                <div className="flex gap-2">
+                  <div className="h-8 w-16 shimmer rounded-lg" />
+                  <div className="h-8 w-16 shimmer rounded-lg" />
+                </div>
+              </div>
+            </div>
+            <div className="lg:col-span-1">
+              <div className="h-7 w-24 shimmer rounded-lg mb-4" />
+              <div className="bg-card rounded-xl p-3 space-y-2">
+                <div className="h-10 shimmer rounded-lg" />
+                {Array.from({ length: 6 }).map((_, index) => (
+                  <div key={index} className="h-12 shimmer rounded-lg" />
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

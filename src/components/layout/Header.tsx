@@ -15,10 +15,12 @@ export default function Header() {
 
   const navLinks = [
     { label: "Home", href: "/" },
-    { label: "Movies", href: "/category/movie" },
-    { label: "TV Series", href: "/category/tv" },
+    { label: "Trending", href: "/category/trending" },
     { label: "Popular", href: "/category/popular" },
-    { label: "Airing", href: "/category/airing" },
+    { label: "Top Rated", href: "/category/rating" },
+    { label: "Upcoming", href: "/category/upcoming" },
+    { label: "Season", href: "/category/season" },
+    { label: "Schedule", href: "/schedule" },
   ];
 
   const handleSearch = (e: React.FormEvent) => {

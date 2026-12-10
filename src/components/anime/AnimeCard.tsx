@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 import { Play, Star, Mic, Captions } from "lucide-react";
 import { motion } from "framer-motion";
-import type { Anime } from "@/lib/api";
+import { animePath, type Anime } from "@/lib/api";
 
 interface AnimeCardProps {
   anime: Anime;
@@ -16,7 +16,7 @@ export default function AnimeCard({ anime, index = 0, showRank = false }: AnimeC
       animate={{ opacity: 1, y: 0 }}
       transition={{ delay: index * 0.05, duration: 0.3 }}
     >
-      <Link to={`/anime/${anime.id}`} className="block group">
+      <Link to={animePath(anime)} className="block group">
         <div className="relative overflow-hidden rounded-lg card-hover">
           {/* Poster */}
           <div className="aspect-[3/4] relative">

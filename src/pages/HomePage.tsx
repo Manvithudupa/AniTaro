@@ -1,5 +1,6 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import { Play, X } from "lucide-react";
 import Header from "@/components/layout/Header";
 import SpotlightCarousel from "@/components/anime/SpotlightCarousel";
@@ -7,36 +8,31 @@ import AnimeSwiperSection from "@/components/anime/AnimeSwiperSection";
 import TopAnimeList from "@/components/anime/TopAnimeList";
 import { SkeletonSpotlight, SkeletonSection } from "@/components/ui/skeleton-card";
 import { ErrorState } from "@/components/ui/error-state";
-import { getHome, type HomeData } from "@/lib/api";
-import { getContinueWatching, removeContinueWatching, type ContinueWatchingEntry } from "@/hooks/useContinueWatching";
+import { describeKenjitsuError, getAniListHome, watchPath } from "@/lib/api";
+import { kenjitsuKeys } from "@/lib/kenjitsu/queries";
+import {
+  continueWatchingKey,
+  getContinueWatching,
+  removeContinueWatching,
+  type ContinueWatchingEntry,
+} from "@/hooks/useContinueWatching";
 
 export default function HomePage() {
-  const [data, setData] = useState<HomeData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [continueWatching, setContinueWatching] = useState<ContinueWatchingEntry[]>([]);
+
+  const { data, isLoading, error, refetch } = useQuery({
+    queryKey: kenjitsuKeys.anilistHome(),
+    queryFn: ({ signal }) => getAniListHome(signal),
+  });
 
   useEffect(() => {
     setContinueWatching(getContinueWatching());
   }, []);
 
-  const fetchData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const homeData = await getHome();
-      setData(homeData);
-    } catch (err) {
-      console.error("Failed to fetch home data:", err);
-      setError("Failed to load content. Please try again later.");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    fetchData();
-  }, [fetchData]);
+  const handleRemove = (entry: ContinueWatchingEntry) => {
+    removeContinueWatching(entry.animeId);
+    setContinueWatching((prev) => prev.filter((item) => continueWatchingKey(item) !== continueWatchingKey(entry)));
+  };
 
   return (
     <div className="min-h-screen bg-background">
@@ -44,11 +40,15 @@ export default function HomePage() {
 
       {error ? (
         <div className="pt-16">
-          <ErrorState message={error} onRetry={fetchData} />
+          <ErrorState
+            title="Content unavailable"
+            message={describeKenjitsuError(error)}
+            onRetry={() => refetch()}
+          />
         </div>
       ) : (
         <>
-          {loading ? (
+          {isLoading ? (
             <SkeletonSpotlight />
           ) : (
             data?.spotlightAnimes && data.spotlightAnimes.length > 0 && (
@@ -57,26 +57,28 @@ export default function HomePage() {
           )}
 
           <main className="container mx-auto px-4 -mt-8 relative z-10">
-            {/* Continue Watching */}
             {continueWatching.length > 0 && (
               <section className="py-6">
                 <h2 className="text-2xl font-bold mb-4">Continue Watching</h2>
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
                   {continueWatching.map((entry) => (
-                    <div key={entry.animeId} className="relative group">
+                    <div key={continueWatchingKey(entry)} className="relative group">
                       <button
-                        onClick={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          removeContinueWatching(entry.animeId);
-                          setContinueWatching(prev => prev.filter(e2 => e2.animeId !== entry.animeId));
+                        onClick={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          handleRemove(entry);
                         }}
+                        aria-label={`Remove ${entry.animeName} from continue watching`}
                         className="absolute top-2 right-2 z-10 w-7 h-7 rounded-full bg-background/80 backdrop-blur-sm flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity hover:bg-destructive hover:text-destructive-foreground"
                       >
                         <X className="w-4 h-4" />
                       </button>
                       <Link
-                        to={`/watch/${entry.animeId}`}
+                        to={watchPath(
+                          { id: entry.animeId },
+                          { episodeId: entry.episodeId, provider: entry.provider }
+                        )}
                         className="block rounded-xl overflow-hidden card-hover"
                       >
                         <img
@@ -92,9 +94,7 @@ export default function HomePage() {
                         </div>
                         <div className="absolute bottom-0 left-0 right-0 p-3">
                           <p className="text-sm font-medium line-clamp-2">{entry.animeName}</p>
-                          <p className="text-xs text-muted-foreground mt-1">
-                            Episode {entry.episodeNumber}
-                          </p>
+                          <p className="text-xs text-muted-foreground mt-1">Episode {entry.episodeNumber}</p>
                         </div>
                       </Link>
                     </div>
@@ -103,7 +103,7 @@ export default function HomePage() {
               </section>
             )}
 
-            {loading ? (
+            {isLoading ? (
               <>
                 <SkeletonSection />
                 <SkeletonSection />
@@ -112,52 +112,55 @@ export default function HomePage() {
             ) : (
               data && (
                 <>
-                  {data.trendingAnimes.length > 0 && (
-                    <AnimeSwiperSection
-                      title="Trending Now"
-                      animes={data.trendingAnimes}
-                      viewAllLink="/category/popular"
-                      sectionId="trending"
-                    />
-                  )}
+                  <AnimeSwiperSection
+                    title="Trending Now"
+                    animes={data.trending}
+                    viewAllLink="/category/trending"
+                    sectionId="trending"
+                  />
 
-                  {data.latestEpisodeAnimes.length > 0 && (
-                    <AnimeSwiperSection
-                      title="Recently Updated"
-                      animes={data.latestEpisodeAnimes}
-                      viewAllLink="/recent/updated"
-                      sectionId="updated"
-                    />
-                  )}
+                  <TopAnimeList
+                    tabs={[
+                      { key: "trending", label: "Trending", animes: data.trending },
+                      { key: "popular", label: "Popular", animes: data.popular },
+                      { key: "rating", label: "Top Rated", animes: data.topRated },
+                    ]}
+                  />
 
-                  <div className="py-8">
-                    {(data.top10Animes.today.length > 0 || 
-                      data.top10Animes.week.length > 0 || 
-                      data.top10Animes.month.length > 0) && (
-                      <TopAnimeList
-                        today={data.top10Animes.today}
-                        week={data.top10Animes.week}
-                        month={data.top10Animes.month}
-                      />
-                    )}
-                  </div>
+                  <AnimeSwiperSection
+                    title="Popular"
+                    animes={data.popular}
+                    viewAllLink="/category/popular"
+                    sectionId="popular"
+                  />
 
-                  {data.recentlyAddedAnimes && data.recentlyAddedAnimes.length > 0 && (
-                    <AnimeSwiperSection
-                      title="Recently Added"
-                      animes={data.recentlyAddedAnimes}
-                      viewAllLink="/recent/added"
-                      sectionId="added"
-                    />
-                  )}
+                  <AnimeSwiperSection
+                    title={`${data.seasonLabel} Season`}
+                    animes={data.thisSeason}
+                    viewAllLink="/category/season"
+                    sectionId="season"
+                  />
 
-                  {data.topUpcomingAnimes.length > 0 && (
-                    <AnimeSwiperSection
-                      title="Upcoming Anime"
-                      animes={data.topUpcomingAnimes}
-                      sectionId="upcoming"
-                    />
-                  )}
+                  <AnimeSwiperSection
+                    title="Top Rated"
+                    animes={data.topRated}
+                    viewAllLink="/category/rating"
+                    sectionId="rating"
+                  />
+
+                  <AnimeSwiperSection
+                    title="Upcoming Anime"
+                    animes={data.upcoming}
+                    viewAllLink="/category/upcoming"
+                    sectionId="upcoming"
+                  />
+
+                  <AnimeSwiperSection
+                    title="Airing Today"
+                    animes={data.airingToday}
+                    viewAllLink="/schedule"
+                    sectionId="airing"
+                  />
                 </>
               )
             )}
@@ -167,6 +170,10 @@ export default function HomePage() {
             <div className="container mx-auto px-4 text-center text-muted-foreground">
               <p className="text-gradient font-bold text-xl mb-2">AniTaro</p>
               <p className="text-sm">Your ultimate anime streaming destination</p>
+              <p className="text-xs mt-3 max-w-2xl mx-auto">
+                Catalog metadata is provided by AniList. AniTaro uses the unofficial, educational
+                Kenjitsu API for playback and does not host or distribute media.
+              </p>
             </div>
           </footer>
         </>
