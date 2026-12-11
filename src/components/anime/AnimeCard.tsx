@@ -1,92 +1,57 @@
 import { Link } from "react-router-dom";
-import { Play, Star, Mic, Captions } from "lucide-react";
-import { motion } from "framer-motion";
+import { Play, Star } from "lucide-react";
 import { animePath, type Anime } from "@/lib/api";
+import { PosterImage } from "@/components/ui/poster-image";
 
 interface AnimeCardProps {
   anime: Anime;
-  index?: number;
-  showRank?: boolean;
+  /** Shown as a two-digit rank badge when provided. */
+  rank?: number;
 }
 
-export default function AnimeCard({ anime, index = 0, showRank = false }: AnimeCardProps) {
+export default function AnimeCard({ anime, rank }: AnimeCardProps) {
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ delay: index * 0.05, duration: 0.3 }}
-    >
-      <Link to={animePath(anime)} className="block group">
-        <div className="relative overflow-hidden rounded-lg card-hover">
-          {/* Poster */}
-          <div className="aspect-[3/4] relative">
-            <img
-              src={anime.poster}
-              alt={anime.name}
-              className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
-              loading="lazy"
-            />
-            
-            {/* Gradient overlay */}
-            <div className="absolute inset-0 bg-gradient-to-t from-background via-background/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
-            
-            {/* Play button overlay */}
-            <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-300">
-              <div className="w-14 h-14 rounded-full bg-primary/90 flex items-center justify-center glow-primary">
-                <Play className="w-6 h-6 text-primary-foreground fill-current ml-1" />
-              </div>
-            </div>
+    <Link to={animePath(anime)} className="group block min-w-0">
+      <div className="relative aspect-[2/3] overflow-hidden rounded-md border border-border/60 bg-secondary">
+        <PosterImage
+          src={anime.poster}
+          alt={anime.name}
+          className="transition-transform duration-500 ease-out group-hover:scale-[1.03]"
+        />
 
-            {/* Rank badge */}
-            {showRank && index !== undefined && (
-              <div className="absolute top-2 left-2 w-8 h-8 rounded-full bg-gradient-primary flex items-center justify-center">
-                <span className="text-sm font-bold text-primary-foreground">
-                  {index + 1}
-                </span>
-              </div>
-            )}
+        {typeof rank === "number" && (
+          <span className="absolute left-2 top-2 rounded bg-background/90 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-foreground">
+            {String(rank).padStart(2, "0")}
+          </span>
+        )}
 
-            {/* Rating */}
-            {anime.rating && (
-              <div className="absolute top-2 right-2 flex items-center gap-1 px-2 py-1 bg-background/80 backdrop-blur-sm rounded-md">
-                <Star className="w-3 h-3 text-warning fill-warning" />
-                <span className="text-xs font-medium">{anime.rating}</span>
-              </div>
-            )}
+        {anime.rating && (
+          <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded bg-background/90 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-foreground">
+            <Star className="h-3 w-3 fill-current" aria-hidden="true" />
+            {anime.rating}
+          </span>
+        )}
 
-            {/* Episode count badges */}
-            <div className="absolute bottom-2 left-2 flex items-center gap-1.5">
-              {anime.episodes?.sub && (
-                <div className="flex items-center gap-1 px-2 py-1 bg-primary/90 text-primary-foreground rounded-md text-xs font-medium">
-                  <Captions className="w-3 h-3" />
-                  <span>{anime.episodes.sub}</span>
-                </div>
-              )}
-              {anime.episodes?.dub && (
-                <div className="flex items-center gap-1 px-2 py-1 bg-secondary/90 text-secondary-foreground rounded-md text-xs font-medium">
-                  <Mic className="w-3 h-3" />
-                  <span>{anime.episodes.dub}</span>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Title */}
-          <div className="p-2">
-            <h3 className="text-sm font-medium line-clamp-2 text-foreground group-hover:text-primary transition-colors">
-              {anime.name}
-            </h3>
-            <div className="flex items-center gap-2 mt-1">
-              {anime.type && (
-                <span className="text-xs text-muted-foreground">{anime.type}</span>
-              )}
-              {anime.duration && (
-                <span className="text-xs text-muted-foreground">• {anime.duration}</span>
-              )}
-            </div>
-          </div>
+        <div className="pointer-events-none absolute inset-0 flex items-end bg-gradient-to-t from-black/75 via-black/0 to-black/0 p-3 opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-visible:opacity-100">
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-white">
+            <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+            View title
+          </span>
         </div>
-      </Link>
-    </motion.div>
+      </div>
+
+      <div className="mt-2.5 min-w-0">
+        <h3 className="line-clamp-2 text-sm font-medium leading-snug text-foreground">
+          {anime.name}
+        </h3>
+        <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+          {anime.type && <span>{anime.type}</span>}
+          {anime.year && <span>· {anime.year}</span>}
+          {typeof anime.totalEpisodes === "number" && anime.totalEpisodes > 0 && (
+            <span>· {anime.totalEpisodes} ep</span>
+          )}
+        </p>
+      </div>
+    </Link>
   );
 }

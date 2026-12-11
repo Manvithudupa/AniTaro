@@ -1,145 +1,267 @@
- import { useState } from "react";
- import { Link, useNavigate } from "react-router-dom";
- import { Search, Menu, X } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
+import { ChevronDown, Menu, Search } from "lucide-react";
+import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { motion, AnimatePresence } from "framer-motion";
- import SearchDropdown from "@/components/search/SearchDropdown";
- import UserDropdown from "@/components/user/UserDropdown";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from "@/components/ui/sheet";
+import SearchDropdown from "@/components/search/SearchDropdown";
+import UserDropdown from "@/components/user/UserDropdown";
+import { cn } from "@/lib/utils";
+
+const BROWSE_LINKS = [
+  { label: "Trending", to: "/category/trending" },
+  { label: "Popular", to: "/category/popular" },
+  { label: "Top rated", to: "/category/rating" },
+  { label: "This season", to: "/category/season" },
+  { label: "Upcoming", to: "/category/upcoming" },
+  { label: "Schedule", to: "/schedule" },
+];
+
+const PRIMARY_LINKS = [
+  { label: "Home", to: "/", end: true },
+  { label: "Watchlist", to: "/watchlist" },
+];
+
+const navLinkClass = ({ isActive }: { isActive: boolean }) =>
+  cn(
+    "inline-flex h-9 items-center rounded px-3 text-sm transition-colors",
+    isActive
+      ? "bg-secondary text-foreground"
+      : "text-muted-foreground hover:text-foreground"
+  );
 
 export default function Header() {
-  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  const [isSearchFocused, setIsSearchFocused] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
+  const location = useLocation();
 
-  const navLinks = [
-    { label: "Home", href: "/" },
-    { label: "Trending", href: "/category/trending" },
-    { label: "Popular", href: "/category/popular" },
-    { label: "Top Rated", href: "/category/rating" },
-    { label: "Upcoming", href: "/category/upcoming" },
-    { label: "Season", href: "/category/season" },
-    { label: "Schedule", href: "/schedule" },
-  ];
+  const isBrowseActive =
+    location.pathname.startsWith("/category") || location.pathname === "/schedule";
 
-  const handleSearch = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (searchQuery.trim()) {
-      navigate(`/search?q=${encodeURIComponent(searchQuery.trim())}`);
+  useEffect(() => {
+    setSearchOpen(false);
+    setMobileOpen(false);
+    setMenuOpen(false);
+  }, [location.pathname]);
+
+  useEffect(() => {
+    if (!searchOpen) {
       setSearchQuery("");
-      setIsSearchFocused(false);
+      return;
     }
+    const timer = window.setTimeout(() => inputRef.current?.focus(), 0);
+    return () => window.clearTimeout(timer);
+  }, [searchOpen]);
+
+  const submitSearch = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const query = searchQuery.trim();
+    if (!query) return;
+    setSearchOpen(false);
+    setSearchQuery("");
+    navigate(`/search?q=${encodeURIComponent(query)}`);
   };
 
   return (
-    <header className="fixed top-0 left-0 right-0 z-50 glass">
-      <div className="container mx-auto px-4">
-        <div className="flex items-center justify-between h-16">
-          {/* Logo */}
-          <Link to="/" className="flex items-center gap-2">
-            <span className="text-2xl font-bold text-gradient">AniTaro</span>
-          </Link>
+    <header className="sticky top-0 z-40 border-b border-border/60 bg-background">
+      <div className="shell">
+        <div className="flex h-16 items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-4 lg:gap-6">
+            <Link
+              to="/"
+              className="shrink-0 text-lg font-semibold tracking-tight text-foreground"
+            >
+              AniTaro
+            </Link>
 
-          {/* Desktop Navigation */}
-          <nav className="hidden lg:flex items-center gap-6">
-            {navLinks.map((link) => (
-              <Link
-                key={link.href}
-                to={link.href}
-                className="text-sm font-medium text-muted-foreground hover:text-primary transition-colors"
-              >
-                {link.label}
-              </Link>
-            ))}
-          </nav>
+            <nav aria-label="Primary" className="hidden items-center gap-1 md:flex">
+              <NavLink to="/" end className={navLinkClass}>
+                Home
+              </NavLink>
 
-          {/* Search & Actions */}
-          <div className="flex items-center gap-3">
-            {/* Search */}
-            <div className="relative hidden sm:block">
-              <form onSubmit={handleSearch}>
-                <div className="relative">
-                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                  <Input
-                    type="text"
-                    placeholder="Search anime..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    onFocus={() => setIsSearchFocused(true)}
-                    onBlur={() => setTimeout(() => setIsSearchFocused(false), 200)}
-                    className="w-64 pl-9 bg-muted/50 border-border/50 focus:border-primary/50"
-                  />
-                </div>
-              </form>
-              <AnimatePresence>
-                {isSearchFocused && searchQuery.length > 2 && (
-                  <SearchDropdown query={searchQuery} onSelect={() => {
-                    setSearchQuery("");
-                    setIsSearchFocused(false);
-                  }} />
-                )}
-              </AnimatePresence>
-            </div>
+              <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    aria-haspopup="menu"
+                    className={cn(
+                      "inline-flex h-9 items-center gap-1 rounded px-3 text-sm transition-colors",
+                      isBrowseActive
+                        ? "bg-secondary text-foreground"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    Browse
+                    <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-48">
+                  {BROWSE_LINKS.map((link) => (
+                    <DropdownMenuItem key={link.to} asChild className="cursor-pointer">
+                      <Link to={link.to} onClick={() => setMenuOpen(false)}>
+                        {link.label}
+                      </Link>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
 
- 
-             {/* User Menu */}
-             <UserDropdown />
+              <NavLink to="/watchlist" className={navLinkClass}>
+                Watchlist
+              </NavLink>
+            </nav>
+          </div>
 
-            {/* Mobile Menu Toggle */}
+          <div className="flex items-center gap-1 sm:gap-2">
             <Button
               variant="ghost"
               size="icon"
-              className="lg:hidden text-muted-foreground"
-              onClick={() => setIsMenuOpen(!isMenuOpen)}
+              onClick={() => setSearchOpen(true)}
+              aria-label="Search anime"
+              aria-haspopup="dialog"
             >
-              {isMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+              <Search className="h-5 w-5" aria-hidden="true" />
             </Button>
+
+            <UserDropdown />
+
+            <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
+              <SheetTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="md:hidden"
+                  aria-label="Open menu"
+                >
+                  <Menu className="h-5 w-5" aria-hidden="true" />
+                </Button>
+              </SheetTrigger>
+              <SheetContent
+                side="right"
+                className="w-[85vw] max-w-sm border-l border-border/60 bg-background p-0"
+              >
+                <SheetHeader className="border-b border-border/60 px-5 py-4 text-left">
+                  <SheetTitle className="text-base font-semibold">Menu</SheetTitle>
+                  <SheetDescription className="sr-only">Site navigation</SheetDescription>
+                </SheetHeader>
+
+                <div className="overflow-y-auto px-3 py-4">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileOpen(false);
+                      setSearchOpen(true);
+                    }}
+                    className="mb-4 flex min-h-11 w-full items-center gap-3 rounded-md border border-border/60 bg-card px-3 text-sm text-muted-foreground"
+                  >
+                    <Search className="h-4 w-4" aria-hidden="true" />
+                    Search anime
+                  </button>
+
+                  <nav aria-label="Mobile" className="space-y-1">
+                    {PRIMARY_LINKS.map((link) => (
+                      <NavLink
+                        key={link.to}
+                        to={link.to}
+                        end={link.end}
+                        onClick={() => setMobileOpen(false)}
+                        className={({ isActive }) =>
+                          cn(
+                            "flex min-h-11 items-center rounded-md px-3 text-sm transition-colors",
+                            isActive
+                              ? "bg-secondary text-foreground"
+                              : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
+                          )
+                        }
+                      >
+                        {link.label}
+                      </NavLink>
+                    ))}
+                  </nav>
+
+                  <p className="mt-6 px-3 text-xs uppercase tracking-[0.14em] text-muted-foreground">
+                    Browse
+                  </p>
+                  <nav aria-label="Browse categories" className="mt-2 space-y-1">
+                    {BROWSE_LINKS.map((link) => (
+                      <Link
+                        key={link.to}
+                        to={link.to}
+                        onClick={() => setMobileOpen(false)}
+                        className={cn(
+                          "flex min-h-11 items-center rounded-md px-3 text-sm transition-colors",
+                          location.pathname === link.to
+                            ? "bg-secondary text-foreground"
+                            : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
+                        )}
+                      >
+                        {link.label}
+                      </Link>
+                    ))}
+                  </nav>
+                </div>
+              </SheetContent>
+            </Sheet>
           </div>
         </div>
       </div>
 
-      {/* Mobile Menu */}
-      <AnimatePresence>
-        {isMenuOpen && (
-          <motion.div
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: "auto" }}
-            exit={{ opacity: 0, height: 0 }}
-            className="lg:hidden glass border-t border-border/50"
+      <Dialog open={searchOpen} onOpenChange={setSearchOpen}>
+        <DialogContent className="top-[12%] max-w-xl translate-y-0 gap-0 border-border/70 bg-popover p-0">
+          <DialogTitle className="sr-only">Search anime</DialogTitle>
+          <DialogDescription className="sr-only">
+            Type a title to see suggestions, then press Enter to see all results.
+          </DialogDescription>
+
+          <form
+            onSubmit={submitSearch}
+            className="flex items-center gap-3 border-b border-border/60 px-4"
+            role="search"
           >
-            <div className="container mx-auto px-4 py-4">
-              {/* Mobile Search */}
-              <form onSubmit={handleSearch} className="mb-4">
-                <div className="relative">
-                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                  <Input
-                    type="text"
-                    placeholder="Search anime..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-full pl-9 bg-muted/50 border-border/50"
-                  />
-                </div>
-              </form>
-              
-              {/* Mobile Nav Links */}
-              <nav className="flex flex-col gap-2">
-                {navLinks.map((link) => (
-                  <Link
-                    key={link.href}
-                    to={link.href}
-                    onClick={() => setIsMenuOpen(false)}
-                    className="px-4 py-2 text-sm font-medium text-muted-foreground hover:text-primary hover:bg-muted/50 rounded-lg transition-colors"
-                  >
-                    {link.label}
-                  </Link>
-                ))}
-              </nav>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+            <Search className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <Input
+              ref={inputRef}
+              type="search"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder="Search anime"
+              aria-label="Search anime"
+              className="h-14 flex-1 border-0 bg-transparent px-0 pr-10 text-base focus-visible:outline-none md:text-base"
+            />
+            <kbd className="hidden rounded border border-border/70 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground sm:inline">
+              Esc
+            </kbd>
+          </form>
+
+          <div className="max-h-[60vh] overflow-y-auto p-2">
+            <SearchDropdown query={searchQuery} onSelect={() => setSearchOpen(false)} />
+          </div>
+        </DialogContent>
+      </Dialog>
     </header>
   );
 }

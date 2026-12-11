@@ -20,11 +20,11 @@ export default defineConfig(({ mode }) => ({
       registerType: "autoUpdate",
       includeAssets: ["favicon.ico", "icon-192.png", "icon-512.png"],
       manifest: {
-        name: "AniTaro - Anime Streaming",
+        name: "AniTaro",
         short_name: "AniTaro",
-        description: "Your ultimate anime streaming destination",
-        theme_color: "#000000",
-        background_color: "#000000",
+        description: "Browse anime and stream episodes.",
+        theme_color: "#080808",
+        background_color: "#080808",
         display: "standalone",
         start_url: "/",
         icons: [

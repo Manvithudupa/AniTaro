@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import Artplayer from "artplayer";
 import Hls from "hls.js";
-import { getStreamUrl, selectPlayableSource, type Subtitle, type SourcesData } from "@/lib/api";
+import { AlertTriangle, Loader2, RefreshCw } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { getStreamUrl, selectPlayableSource, type SourcesData, type Subtitle } from "@/lib/api";
 
 interface VideoPlayerProps {
   sources: SourcesData;
@@ -14,6 +16,9 @@ interface VideoPlayerProps {
   onSourceError?: (message: string) => void;
 }
 
+const LOAD_TIMEOUT_MS = 15_000;
+const SOURCE_ERROR = "This source could not be played. Try another server or version.";
+
 export default function VideoPlayer({
   sources,
   onTimeUpdate,
@@ -25,20 +30,65 @@ export default function VideoPlayer({
   onSourceError,
 }: VideoPlayerProps) {
   const artRef = useRef<HTMLDivElement>(null);
-  const playerRef = useRef<Artplayer | null>(null);
+  const callbacksRef = useRef({ onTimeUpdate, onEnded, onSourceError });
   const [isReady, setIsReady] = useState(false);
-  const introSkippedRef = useRef(false);
+  const [error, setError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
-    if (!artRef.current) return;
+    callbacksRef.current = { onTimeUpdate, onEnded, onSourceError };
+  }, [onTimeUpdate, onEnded, onSourceError]);
+
+  useEffect(() => {
+    const container = artRef.current;
+    if (!container) return;
+
     const playable = selectPlayableSource(sources);
-    if (!playable) return;
-
-    introSkippedRef.current = false;
     setIsReady(false);
+    setError(null);
 
-    const isHls = playable.type === "hls";
+    if (!playable) {
+      const message = "No playable source was returned for this episode.";
+      setError(message);
+      callbacksRef.current.onSourceError?.(message);
+      return;
+    }
+
+    let disposed = false;
+    let ready = false;
+    let hls: Hls | null = null;
+    let timeoutId: number | undefined;
+    const introSkippedRef = { current: false };
+
+    const clearTimeoutId = () => {
+      if (timeoutId !== undefined) {
+        window.clearTimeout(timeoutId);
+        timeoutId = undefined;
+      }
+    };
+
+    const markReady = () => {
+      if (disposed || ready) return;
+      ready = true;
+      clearTimeoutId();
+      setIsReady(true);
+      setError(null);
+    };
+
+    const reportFailure = (message: string) => {
+      if (disposed) return;
+      clearTimeoutId();
+      setIsReady(false);
+      setError(message);
+      callbacksRef.current.onSourceError?.(message);
+    };
+
+    timeoutId = window.setTimeout(() => {
+      if (!ready) reportFailure("The stream is taking too long to load. Try another server.");
+    }, LOAD_TIMEOUT_MS);
+
     const playUrl = getStreamUrl(playable.url);
+    const isHls = playable.type === "hls";
 
     const subtitleType = (file: string): string => {
       if (/\.srt(\?|$)/i.test(file)) return "srt";
@@ -53,6 +103,41 @@ export default function VideoPlayer({
       type: subtitleType(sub.file),
     }));
 
+    const playHls = (video: HTMLVideoElement, url: string) => {
+      if (Hls.isSupported()) {
+        hls = new Hls({ maxBufferLength: 30, maxMaxBufferLength: 60 });
+        let recoveries = 0;
+        hls.loadSource(url);
+        hls.attachMedia(video);
+
+        hls.on(Hls.Events.MANIFEST_PARSED, () => {
+          if (initialTime > 0) video.currentTime = initialTime;
+          if (autoplay) video.play().catch(() => undefined);
+          markReady();
+        });
+
+        hls.on(Hls.Events.ERROR, (_event, data) => {
+          if (!data.fatal) return;
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR && recoveries < 2) {
+            recoveries += 1;
+            hls?.startLoad();
+            return;
+          }
+          if (data.type === Hls.ErrorTypes.MEDIA_ERROR && recoveries < 2) {
+            recoveries += 1;
+            hls?.recoverMediaError();
+            return;
+          }
+          reportFailure(SOURCE_ERROR);
+        });
+      } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
+        video.src = url;
+        markReady();
+      } else {
+        reportFailure("HLS playback is not supported in this browser.");
+      }
+    };
+
     const settings = subtitleTracks.length
       ? [
           {
@@ -60,7 +145,7 @@ export default function VideoPlayer({
             html: "Subtitle",
             tooltip: subtitleTracks.find((track) => track.default)?.html ?? "Off",
             selector: [{ html: "Off", url: "" }, ...subtitleTracks],
-            onSelect: function (item: { html?: string; url?: string; type?: string }) {
+            onSelect: (item: { html?: string; url?: string; type?: string }) => {
               const label = item?.html ?? "Off";
               if (item?.url) {
                 art.subtitle.switch(item.url, { name: label, type: item.type ?? "vtt" });
@@ -73,47 +158,8 @@ export default function VideoPlayer({
         ]
       : [];
 
-    const playHls = (video: HTMLVideoElement, url: string, art: Artplayer) => {
-      if (Hls.isSupported()) {
-        const hls = new Hls({ maxBufferLength: 30, maxMaxBufferLength: 60 });
-        let recoveries = 0;
-        hls.loadSource(url);
-        hls.attachMedia(video);
-        art.on("destroy", () => hls.destroy());
-
-        hls.on(Hls.Events.MANIFEST_PARSED, () => {
-          setIsReady(true);
-          if (initialTime > 0) video.currentTime = initialTime;
-          if (autoplay) video.play().catch(() => undefined);
-        });
-
-        hls.on(Hls.Events.ERROR, (_event, data) => {
-          if (!data.fatal) return;
-          if (data.type === Hls.ErrorTypes.NETWORK_ERROR && recoveries < 2) {
-            recoveries += 1;
-            hls.startLoad();
-            return;
-          }
-          if (data.type === Hls.ErrorTypes.MEDIA_ERROR && recoveries < 2) {
-            recoveries += 1;
-            hls.recoverMediaError();
-            return;
-          }
-          onSourceError?.("This source failed to load. Try another server or version.");
-        });
-      } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
-        video.src = url;
-        setIsReady(true);
-      } else {
-        onSourceError?.("HLS playback is not supported in this browser.");
-      }
-    };
-
-    const intro = sources.intro;
-    const outro = sources.outro;
-
     const art = new Artplayer({
-      container: artRef.current,
+      container,
       url: playUrl,
       type: isHls ? "m3u8" : undefined,
       customType: isHls ? { m3u8: playHls } : undefined,
@@ -122,29 +168,31 @@ export default function VideoPlayer({
       isLive: false,
       muted: false,
       autoplay,
-      pip: true,
+      // Keep the mobile control bar inside the player: advanced options live in
+      // the settings menu instead of extra icons.
+      pip: false,
       autoSize: false,
       autoMini: true,
-      screenshot: true,
+      screenshot: false,
       setting: true,
       loop: false,
-      flip: true,
+      flip: false,
       playbackRate: true,
-      aspectRatio: true,
+      aspectRatio: false,
       fullscreen: true,
-      fullscreenWeb: true,
+      fullscreenWeb: false,
       subtitleOffset: true,
       miniProgressBar: true,
       mutex: true,
       backdrop: true,
       playsInline: true,
       autoPlayback: true,
-      airplay: true,
-      theme: "#00d4ff",
+      airplay: false,
+      theme: "#f5f5f5",
       subtitle: subtitleTracks.length
-                  ? {
-              url: subtitleTracks.find((track) => track.default)?.url ?? subtitleTracks[0].url,
-              type: (subtitleTracks.find((track) => track.default) ?? subtitleTracks[0]).type,
+        ? {
+            url: subtitleTracks.find((track) => track.default)?.url ?? subtitleTracks[0].url,
+            type: (subtitleTracks.find((track) => track.default) ?? subtitleTracks[0]).type,
             style: {
               color: "#fff",
               fontSize: "20px",
@@ -156,69 +204,93 @@ export default function VideoPlayer({
       settings,
     });
 
-    art.on("ready", () => setIsReady(true));
+    art.on("ready", markReady);
+    art.on("video:canplay", markReady);
+    art.on("video:error", () => reportFailure(SOURCE_ERROR));
 
-    if (intro) {
+    if (sources.intro) {
       art.controls.add({
         name: "skip-intro",
         position: "right",
-        html: "Skip Intro",
+        html: "Skip intro",
         click: () => {
-          art.currentTime = intro.end;
+          if (sources.intro) art.currentTime = sources.intro.end;
         },
       });
     }
 
     art.on("video:timeupdate", () => {
       const currentTime = art.currentTime;
-      onTimeUpdate?.(currentTime);
+      callbacksRef.current.onTimeUpdate?.(currentTime);
 
       if (
         autoSkipIntro &&
         !introSkippedRef.current &&
-        intro &&
-        currentTime >= intro.start &&
-        currentTime < intro.end
+        sources.intro &&
+        currentTime >= sources.intro.start &&
+        currentTime < sources.intro.end
       ) {
         introSkippedRef.current = true;
-        art.currentTime = intro.end;
+        art.currentTime = sources.intro.end;
       }
     });
 
     art.on("video:ended", () => {
-      if (autoNext && onEnded) {
-        onEnded();
-      } else if (outro?.end) {
-        onTimeUpdate?.(art.duration || 0);
+      if (autoNext && callbacksRef.current.onEnded) {
+        callbacksRef.current.onEnded();
       }
     });
-
-    art.on("video:error", () => {
-      onSourceError?.("This source failed to load. Try another server or version.");
-    });
-
-    playerRef.current = art;
 
     return () => {
-      if (playerRef.current) {
-        playerRef.current.destroy(false);
-        playerRef.current = null;
+      disposed = true;
+      clearTimeoutId();
+      if (hls) {
+        hls.destroy();
+        hls = null;
       }
+      art.destroy(false);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sources, initialTime, autoplay, autoSkipIntro, autoNext]);
+  }, [sources, initialTime, autoplay, autoSkipIntro, autoNext, reloadKey]);
 
   return (
-    <div className="relative w-full aspect-video bg-black rounded-xl overflow-hidden">
-      <div ref={artRef} className="w-full h-full" />
-      {!isReady && (
-        <div className="absolute inset-0 flex items-center justify-center bg-background/80 pointer-events-none">
-          <div className="flex flex-col items-center gap-4">
-            <div className="w-12 h-12 border-4 border-primary border-t-transparent rounded-full animate-spin" />
-            <p className="text-muted-foreground">Loading video...</p>
-          </div>
+    <div className="relative aspect-video w-full overflow-hidden rounded-lg border border-border/60 bg-black">
+      <div
+        ref={artRef}
+        className={(!isReady || error) ? "invisible h-full w-full" : "h-full w-full"}
+      />
+
+      {!isReady && !error && (
+        <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-black">
+          <Loader2 className="h-6 w-6 animate-spin text-foreground" aria-hidden="true" />
+          <p className="text-sm text-muted-foreground" role="status">
+            Loading stream…
+          </p>
+        </div>
+      )}
+
+      {error && (
+        <div
+          role="alert"
+          className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-black px-6 text-center"
+        >
+          <AlertTriangle className="h-6 w-6 text-muted-foreground" aria-hidden="true" />
+          <p className="max-w-sm text-sm text-muted-foreground">{error}</p>
+          <Button
+            variant="outline"
+            size="sm"
+            className="gap-2"
+            onClick={() => {
+              setIsReady(false);
+              setError(null);
+              setReloadKey((key) => key + 1);
+            }}
+          >
+            <RefreshCw className="h-4 w-4" aria-hidden="true" />
+            Retry
+          </Button>
         </div>
       )}
     </div>
   );
 }
+

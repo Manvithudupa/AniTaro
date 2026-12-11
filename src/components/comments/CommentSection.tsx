@@ -1,17 +1,28 @@
-import { useState, useRef, useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { Send, Image, X, Reply, ThumbsUp, ThumbsDown, Trash2, AtSign, LogIn } from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
+import {
+  AtSign,
+  Image as ImageIcon,
+  Loader2,
+  LogIn,
+  MessageCircle,
+  Reply,
+  Send,
+  ThumbsDown,
+  ThumbsUp,
+  Trash2,
+  X,
+} from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { useComments, Comment } from "@/hooks/useComments";
+import { useComments, type Comment } from "@/hooks/useComments";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
-import { toast } from "sonner";
+import { cn } from "@/lib/utils";
 
-interface Props {
+interface CommentSectionProps {
   episodeId: string;
   animeId: string;
 }
@@ -23,29 +34,42 @@ interface UserSuggestion {
   avatar_url: string | null;
 }
 
-export default function CommentSection({ episodeId, animeId }: Props) {
+function relativeTime(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return formatDistanceToNow(date, { addSuffix: true });
+}
+
+export default function CommentSection({ episodeId, animeId }: CommentSectionProps) {
   const { user, profile } = useAuth();
   const { comments, loading, addComment, reactToComment, deleteComment, uploadImage } =
     useComments(episodeId, animeId);
 
-  return (
-    <div className="space-y-6">
-      <h2 className="text-xl font-bold">Comments ({comments.length})</h2>
+  const totalCount = comments.reduce(
+    (total, comment) => total + 1 + (comment.replies?.length ?? 0),
+    0
+  );
 
-      {/* Sign in prompt for unauthenticated users */}
+  return (
+    <section className="space-y-5" aria-labelledby="comments-heading">
+      <h2 id="comments-heading" className="text-base font-semibold">
+        Comments
+        {totalCount > 0 && (
+          <span className="ml-2 text-sm font-normal tabular-nums text-muted-foreground">
+            {totalCount}
+          </span>
+        )}
+      </h2>
+
       {!user ? (
-        <div className="bg-card rounded-xl p-6 text-center">
-          <LogIn className="w-10 h-10 mx-auto mb-3 text-muted-foreground" />
-          <p className="text-muted-foreground mb-4">Sign in to join the discussion</p>
-          <Link to="/login">
-            <Button className="gap-2">
-              <LogIn className="w-4 h-4" />
-              Sign in to comment
-            </Button>
-          </Link>
+        <div className="rounded-lg border border-border/60 bg-card p-6 text-center">
+          <LogIn className="mx-auto h-5 w-5 text-muted-foreground" aria-hidden="true" />
+          <p className="mt-3 text-sm text-muted-foreground">Sign in to join the discussion.</p>
+          <Button asChild className="mt-4">
+            <Link to="/login">Sign in</Link>
+          </Button>
         </div>
       ) : (
-        /* Top-level Comment Input */
         <CommentInput
           profile={profile}
           onSubmit={async (content, imageUrl, mentionedUserIds) => {
@@ -55,47 +79,49 @@ export default function CommentSection({ episodeId, animeId }: Props) {
         />
       )}
 
-      {/* Comments List */}
       {loading ? (
-        <div className="space-y-4">
-          {[...Array(3)].map((_, i) => (
-            <div key={i} className="flex gap-3">
-              <div className="w-10 h-10 rounded-full shimmer" />
+        <div className="space-y-4" aria-hidden="true">
+          {[0, 1, 2].map((index) => (
+            <div key={index} className="flex gap-3">
+              <div className="h-9 w-9 shrink-0 rounded-full shimmer" />
               <div className="flex-1 space-y-2">
-                <div className="h-4 w-1/4 shimmer rounded" />
-                <div className="h-16 w-full shimmer rounded" />
+                <div className="h-3.5 w-32 shimmer rounded" />
+                <div className="h-16 w-full shimmer rounded-lg" />
               </div>
             </div>
           ))}
         </div>
       ) : comments.length === 0 ? (
-        <div className="text-center py-8 text-muted-foreground">
-          No comments yet. Be the first to comment!
+        <div className="rounded-lg border border-dashed border-border/70 px-6 py-10 text-center">
+          <MessageCircle className="mx-auto h-5 w-5 text-muted-foreground" aria-hidden="true" />
+          <p className="mt-3 text-sm text-muted-foreground">
+            No comments yet. Start the conversation.
+          </p>
         </div>
       ) : (
-        <div className="space-y-4">
+        <ul className="space-y-5">
           {comments.map((comment) => (
-            <CommentItem
-              key={comment.id}
-              comment={comment}
-              onReact={reactToComment}
-              onDelete={deleteComment}
-              currentUserId={user?.id}
-              canReply={!!user}
-              onReply={async (content, imageUrl, mentionedUserIds) => {
-                await addComment(content, imageUrl, comment.id, mentionedUserIds);
-              }}
-              uploadImage={uploadImage}
-              profile={profile}
-            />
+            <li key={comment.id}>
+              <CommentItem
+                comment={comment}
+                onReact={reactToComment}
+                onDelete={deleteComment}
+                currentUserId={user?.id}
+                canReply={!!user}
+                onReply={async (content, imageUrl, mentionedUserIds) => {
+                  await addComment(content, imageUrl, comment.id, mentionedUserIds);
+                }}
+                uploadImage={uploadImage}
+                profile={profile}
+              />
+            </li>
           ))}
-        </div>
+        </ul>
       )}
-    </div>
+    </section>
   );
 }
 
-// Reusable comment input component
 interface CommentInputProps {
   profile: { username?: string; avatar_url?: string | null } | null;
   onSubmit: (content: string, imageUrl?: string, mentionedUserIds?: string[]) => Promise<void>;
@@ -106,11 +132,20 @@ interface CommentInputProps {
   compact?: boolean;
 }
 
-function CommentInput({ profile, onSubmit, uploadImage, placeholder, onCancel, autoFocus, compact }: CommentInputProps) {
+function CommentInput({
+  profile,
+  onSubmit,
+  uploadImage,
+  placeholder,
+  onCancel,
+  autoFocus,
+  compact,
+}: CommentInputProps) {
   const [text, setText] = useState("");
   const [selectedImage, setSelectedImage] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [posting, setPosting] = useState(false);
+  const [postError, setPostError] = useState<string | null>(null);
   const [mentionQuery, setMentionQuery] = useState("");
   const [showMentions, setShowMentions] = useState(false);
   const [mentionSuggestions, setMentionSuggestions] = useState<UserSuggestion[]>([]);
@@ -123,36 +158,53 @@ function CommentInput({ profile, onSubmit, uploadImage, placeholder, onCancel, a
   }, [autoFocus]);
 
   useEffect(() => {
+    return () => {
+      if (imagePreview) URL.revokeObjectURL(imagePreview);
+    };
+  }, [imagePreview]);
+
+  useEffect(() => {
+    let cancelled = false;
+
     const searchUsers = async () => {
       if (!showMentions) {
         setMentionSuggestions([]);
         return;
       }
-      const query = supabase
+
+      const base = supabase
         .from("profiles")
-        .select("id, username, display_name, avatar_url, user_id");
-      
-      if (mentionQuery && mentionQuery.length > 0) {
-        query.ilike("username", `%${mentionQuery}%`);
-      }
-      
-      const { data } = await query.limit(8);
-      if (data) {
-        setMentionSuggestions(data.map(d => ({
-          id: d.user_id,
-          username: d.username,
-          display_name: d.display_name,
-          avatar_url: d.avatar_url,
-        })));
-      }
+        .select("user_id, username, display_name, avatar_url");
+
+      const { data, error } = await (
+        mentionQuery
+          ? base.ilike("username", `%${mentionQuery}%`)
+          : base
+      ).limit(8);
+
+      if (cancelled || error || !data) return;
+
+      setMentionSuggestions(
+        data.map((entry) => ({
+          id: entry.user_id,
+          username: entry.username,
+          display_name: entry.display_name,
+          avatar_url: entry.avatar_url,
+        }))
+      );
     };
-    const timer = setTimeout(searchUsers, 200);
-    return () => clearTimeout(timer);
+
+    const timer = window.setTimeout(searchUsers, 200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [mentionQuery, showMentions]);
 
-  const handleTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    const value = e.target.value;
+  const handleTextChange = (event: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const value = event.target.value;
     setText(value);
+
     const lastAtIndex = value.lastIndexOf("@");
     if (lastAtIndex !== -1 && lastAtIndex < value.length) {
       const afterAt = value.substring(lastAtIndex + 1);
@@ -167,24 +219,28 @@ function CommentInput({ profile, onSubmit, uploadImage, placeholder, onCancel, a
 
   const handleMentionSelect = (user: UserSuggestion) => {
     const lastAtIndex = text.lastIndexOf("@");
-    const newText = text.substring(0, lastAtIndex) + `@${user.username} `;
-    setText(newText);
-    setMentionedUsers(prev => [...prev.filter(u => u.id !== user.id), user]);
+    if (lastAtIndex === -1) return;
+    const nextText = text.substring(0, lastAtIndex) + `@${user.username} `;
+    setText(nextText);
+    setMentionedUsers((previous) => [
+      ...previous.filter((entry) => entry.id !== user.id),
+      user,
+    ]);
     setShowMentions(false);
     setMentionQuery("");
     textareaRef.current?.focus();
   };
 
-  const handleImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      if (file.size > 5 * 1024 * 1024) {
-        toast.error("Image must be less than 5MB");
-        return;
-      }
-      setSelectedImage(file);
-      setImagePreview(URL.createObjectURL(file));
+  const handleImageSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      setPostError("Images must be smaller than 5 MB.");
+      return;
     }
+    setPostError(null);
+    setSelectedImage(file);
+    setImagePreview(URL.createObjectURL(file));
   };
 
   const clearImage = () => {
@@ -194,114 +250,172 @@ function CommentInput({ profile, onSubmit, uploadImage, placeholder, onCancel, a
   };
 
   const handleSubmit = async () => {
+    if (posting) return;
     if (!text.trim() && !selectedImage) return;
+
     setPosting(true);
-    let imageUrl: string | undefined;
-    if (selectedImage) {
-      const url = await uploadImage(selectedImage);
-      if (url) imageUrl = url;
+    setPostError(null);
+
+    try {
+      let imageUrl: string | undefined;
+      if (selectedImage) {
+        const uploaded = await uploadImage(selectedImage);
+        if (!uploaded) {
+          setPostError("The image could not be uploaded. Try again.");
+          return;
+        }
+        imageUrl = uploaded;
+      }
+
+      await onSubmit(text.trim(), imageUrl, mentionedUsers.map((entry) => entry.id));
+      setText("");
+      setMentionedUsers([]);
+      setShowMentions(false);
+      clearImage();
+      onCancel?.();
+    } catch (caught) {
+      setPostError(
+        caught instanceof Error ? caught.message : "Could not post the comment. Try again."
+      );
+    } finally {
+      setPosting(false);
     }
-    await onSubmit(text.trim(), imageUrl, mentionedUsers.map(u => u.id));
-    setText("");
-    clearImage();
-    setMentionedUsers([]);
-    setPosting(false);
-    onCancel?.();
   };
 
   return (
-    <div className={`bg-card rounded-xl p-4 space-y-3 ${compact ? "p-3" : ""}`}>
+    <div className={cn("rounded-lg border border-border/60 bg-card", compact ? "p-3" : "p-4")}>
       <div className="flex gap-3">
-        <Avatar className={compact ? "w-8 h-8" : "w-10 h-10"}>
-          <AvatarImage src={profile?.avatar_url || undefined} />
-          <AvatarFallback className="bg-primary text-primary-foreground">
+        <Avatar className={compact ? "h-8 w-8" : "h-9 w-9"}>
+          <AvatarImage src={profile?.avatar_url || undefined} alt="" />
+          <AvatarFallback className="bg-secondary text-xs text-foreground">
             {profile?.username?.charAt(0).toUpperCase() || "?"}
           </AvatarFallback>
         </Avatar>
-        <div className="flex-1 space-y-2">
+
+        <div className="min-w-0 flex-1 space-y-2">
           <div className="relative">
+            <label htmlFor={compact ? "reply-input" : "comment-input"} className="sr-only">
+              {placeholder ?? "Write a comment"}
+            </label>
             <Textarea
+              id={compact ? "reply-input" : "comment-input"}
               ref={textareaRef}
-              placeholder={placeholder || "Write a comment... Use @ to mention users"}
+              placeholder={placeholder || "Write a comment. Use @ to mention someone."}
               value={text}
               onChange={handleTextChange}
-              className={`bg-muted/50 resize-none ${compact ? "min-h-[60px]" : "min-h-[80px]"}`}
+              className={cn("resize-none bg-background/60", compact ? "min-h-[60px]" : "min-h-[84px]")}
             />
-            <AnimatePresence>
-              {showMentions && mentionSuggestions.length > 0 && (
-                <motion.div
-                  initial={{ opacity: 0, y: -10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -10 }}
-                  className="absolute left-0 right-0 bottom-full mb-1 bg-popover border border-border rounded-lg shadow-lg z-10 overflow-hidden"
-                >
-                  {mentionSuggestions.map(user => (
-                    <button
-                      key={user.id}
-                      onClick={() => handleMentionSelect(user)}
-                      className="w-full flex items-center gap-2 p-2 hover:bg-muted transition-colors"
-                    >
-                      <Avatar className="w-6 h-6">
-                        <AvatarImage src={user.avatar_url || undefined} />
-                        <AvatarFallback className="text-xs">{user.username.charAt(0).toUpperCase()}</AvatarFallback>
-                      </Avatar>
-                      <span className="font-medium text-sm">@{user.username}</span>
-                      {user.display_name && <span className="text-xs text-muted-foreground">{user.display_name}</span>}
-                    </button>
-                  ))}
-                </motion.div>
-              )}
-            </AnimatePresence>
+
+            {showMentions && mentionSuggestions.length > 0 && (
+              <div className="absolute bottom-full left-0 right-0 z-20 mb-2 max-h-64 overflow-y-auto rounded-md border border-border/70 bg-popover p-1 shadow-lg">
+                {mentionSuggestions.map((entry) => (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    onClick={() => handleMentionSelect(entry)}
+                    className="flex min-h-10 w-full items-center gap-2 rounded px-2 py-1.5 text-left transition-colors hover:bg-secondary"
+                  >
+                    <Avatar className="h-6 w-6">
+                      <AvatarImage src={entry.avatar_url || undefined} alt="" />
+                      <AvatarFallback className="bg-secondary text-[10px]">
+                        {entry.username.charAt(0).toUpperCase()}
+                      </AvatarFallback>
+                    </Avatar>
+                    <span className="text-sm font-medium">@{entry.username}</span>
+                    {entry.display_name && (
+                      <span className="truncate text-xs text-muted-foreground">
+                        {entry.display_name}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {imagePreview && (
             <div className="relative inline-block">
-              <img src={imagePreview} alt="Preview" className="max-h-32 rounded-lg" />
-              <Button variant="destructive" size="icon" className="absolute -top-2 -right-2 h-6 w-6" onClick={clearImage}>
-                <X className="w-3 h-3" />
+              <img
+                src={imagePreview}
+                alt="Selected attachment preview"
+                className="max-h-32 rounded-md border border-border/60"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                className="absolute -right-2 -top-2 h-8 w-8"
+                onClick={clearImage}
+                aria-label="Remove attachment"
+                disabled={posting}
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
               </Button>
             </div>
           )}
 
-          <div className="flex items-center gap-2">
-            <input ref={fileInputRef} type="file" accept="image/*" onChange={handleImageSelect} className="hidden" />
-            <Button variant="ghost" size="icon" onClick={() => fileInputRef.current?.click()} className="h-8 w-8">
-              <Image className="w-4 h-4" />
-            </Button>
+          {postError && (
+            <p role="alert" className="text-xs text-destructive">
+              {postError}
+            </p>
+          )}
+
+          <div className="flex items-center gap-1">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              onChange={handleImageSelect}
+              className="hidden"
+              aria-hidden="true"
+              tabIndex={-1}
+            />
             <Button
+              type="button"
               variant="ghost"
               size="icon"
-              onClick={() => {
-                if (textareaRef.current) {
-                  const pos = textareaRef.current.selectionStart;
-                  setText(text.slice(0, pos) + "@" + text.slice(pos));
-                  setTimeout(() => {
-                    textareaRef.current?.focus();
-                    textareaRef.current?.setSelectionRange(pos + 1, pos + 1);
-                  }, 0);
-                }
-              }}
-              className="h-8 w-8"
+              onClick={() => fileInputRef.current?.click()}
+              aria-label="Attach an image"
+              disabled={posting}
             >
-              <AtSign className="w-4 h-4" />
+              <ImageIcon className="h-4 w-4" aria-hidden="true" />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label="Mention a user"
+              disabled={posting}
+              onClick={() => {
+                if (!textareaRef.current) return;
+                const position = textareaRef.current.selectionStart;
+                setText(`${text.slice(0, position)}@${text.slice(position)}`);
+                window.setTimeout(() => {
+                  textareaRef.current?.focus();
+                  textareaRef.current?.setSelectionRange(position + 1, position + 1);
+                }, 0);
+              }}
+            >
+              <AtSign className="h-4 w-4" aria-hidden="true" />
             </Button>
             {onCancel && (
-              <Button variant="ghost" size="sm" onClick={onCancel}>
+              <Button type="button" variant="ghost" size="sm" onClick={onCancel} disabled={posting}>
                 Cancel
               </Button>
             )}
             <Button
+              type="button"
               onClick={handleSubmit}
               disabled={posting || (!text.trim() && !selectedImage)}
               size="sm"
               className="ml-auto gap-2"
             >
               {posting ? (
-                <div className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" />
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
               ) : (
-                <Send className="w-4 h-4" />
+                <Send className="h-4 w-4" aria-hidden="true" />
               )}
-              Post
+              {posting ? "Posting…" : "Post"}
             </Button>
           </div>
         </div>
@@ -312,8 +426,8 @@ function CommentInput({ profile, onSubmit, uploadImage, placeholder, onCancel, a
 
 interface CommentItemProps {
   comment: Comment;
-  onReact: (commentId: string, type: "like" | "dislike") => void;
-  onDelete: (commentId: string) => void;
+  onReact: (commentId: string, type: "like" | "dislike") => Promise<void>;
+  onDelete: (commentId: string) => Promise<void>;
   currentUserId?: string;
   isReply?: boolean;
   canReply?: boolean;
@@ -335,156 +449,205 @@ function CommentItem({
 }: CommentItemProps) {
   const [showReplies, setShowReplies] = useState(true);
   const [showReplyInput, setShowReplyInput] = useState(false);
+  const [reacting, setReacting] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  const replies = comment.replies ?? [];
+
+  const handleReact = async (type: "like" | "dislike") => {
+    if (reacting) return;
+    setReacting(true);
+    try {
+      await onReact(comment.id, type);
+    } finally {
+      setReacting(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (deleting) return;
+    setDeleting(true);
+    try {
+      await onDelete(comment.id);
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const username = comment.user?.username;
+  const name = comment.user?.display_name || username || "Anonymous";
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-      className={isReply ? "ml-12 mt-3" : ""}
-    >
+    <div className={isReply ? "ml-6 mt-3 sm:ml-10" : ""}>
       <div className="flex gap-3">
-        <Avatar className={isReply ? "w-8 h-8" : "w-10 h-10"}>
-          <AvatarImage src={comment.user?.avatar_url || undefined} />
-          <AvatarFallback className="bg-muted text-muted-foreground text-sm">
-            {comment.user?.username?.charAt(0).toUpperCase() || "?"}
+        <Avatar className={isReply ? "h-8 w-8" : "h-9 w-9"}>
+          <AvatarImage src={comment.user?.avatar_url || undefined} alt="" />
+          <AvatarFallback className="bg-secondary text-xs text-foreground">
+            {username?.charAt(0).toUpperCase() || "?"}
           </AvatarFallback>
         </Avatar>
 
-        <div className="flex-1">
-          <div className="bg-card rounded-xl p-3">
-            <div className="flex items-center gap-2 mb-1">
-              <span className="font-medium text-sm">
-                {comment.user?.display_name || comment.user?.username || "Anonymous"}
+        <div className="min-w-0 flex-1">
+          <div className="rounded-lg border border-border/60 bg-card p-3">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span className="text-sm font-medium">{name}</span>
+              {username && username !== "Unknown" && (
+                <span className="text-xs text-muted-foreground">@{username}</span>
+              )}
+              <span className="text-xs text-muted-foreground" aria-hidden="true">
+                ·
               </span>
-              <span className="text-xs text-muted-foreground">@{comment.user?.username}</span>
-              <span className="text-xs text-muted-foreground">•</span>
               <span className="text-xs text-muted-foreground">
-                {formatDistanceToNow(new Date(comment.created_at), { addSuffix: true })}
+                {relativeTime(comment.created_at)}
               </span>
             </div>
-            <p className="text-sm whitespace-pre-wrap">
-              {comment.content.split(/(@\w+)/g).map((part, i) =>
-                part.startsWith("@") ? (
-                  <span key={i} className="text-primary font-medium">{part}</span>
-                ) : (
-                  part
-                )
-              )}
-            </p>
+
+            {comment.content && (
+              <p className="mt-1.5 whitespace-pre-wrap text-sm leading-relaxed">
+                {comment.content.split(/(@\w+)/g).map((part, index) =>
+                  part.startsWith("@") ? (
+                    <span key={index} className="font-medium text-foreground">
+                      {part}
+                    </span>
+                  ) : (
+                    part
+                  )
+                )}
+              </p>
+            )}
+
             {comment.image_url && (
-              <img src={comment.image_url} alt="Comment attachment" className="mt-2 max-h-64 rounded-lg" />
+              <img
+                src={comment.image_url}
+                alt="Comment attachment"
+                loading="lazy"
+                className="mt-2 max-h-64 w-auto rounded-md border border-border/60"
+              />
             )}
           </div>
 
-          {/* Actions */}
-          <div className="flex items-center gap-1 mt-1">
+          <div className="mt-1 flex flex-wrap items-center gap-1">
             <Button
+              type="button"
               variant="ghost"
               size="sm"
-              className={`h-7 px-2 gap-1 ${comment.user_reaction === "like" ? "text-primary" : ""}`}
-              onClick={() => onReact(comment.id, "like")}
+              className={cn(
+                "h-8 gap-1 px-2 text-muted-foreground",
+                comment.user_reaction === "like" && "text-foreground"
+              )}
+              onClick={() => handleReact("like")}
+              disabled={reacting}
+              aria-pressed={comment.user_reaction === "like"}
+              aria-label="Like this comment"
             >
-              <ThumbsUp className="w-3 h-3" />
-              {comment.likes_count > 0 && <span>{comment.likes_count}</span>}
+              <ThumbsUp className="h-3.5 w-3.5" aria-hidden="true" />
+              {comment.likes_count > 0 && (
+                <span className="tabular-nums">{comment.likes_count}</span>
+              )}
             </Button>
             <Button
+              type="button"
               variant="ghost"
               size="sm"
-              className={`h-7 px-2 gap-1 ${comment.user_reaction === "dislike" ? "text-destructive" : ""}`}
-              onClick={() => onReact(comment.id, "dislike")}
+              className={cn(
+                "h-8 gap-1 px-2 text-muted-foreground",
+                comment.user_reaction === "dislike" && "text-foreground"
+              )}
+              onClick={() => handleReact("dislike")}
+              disabled={reacting}
+              aria-pressed={comment.user_reaction === "dislike"}
+              aria-label="Dislike this comment"
             >
-              <ThumbsDown className="w-3 h-3" />
-              {comment.dislikes_count > 0 && <span>{comment.dislikes_count}</span>}
+              <ThumbsDown className="h-3.5 w-3.5" aria-hidden="true" />
+              {comment.dislikes_count > 0 && (
+                <span className="tabular-nums">{comment.dislikes_count}</span>
+              )}
             </Button>
+
             {!isReply && canReply && (
               <Button
+                type="button"
                 variant="ghost"
                 size="sm"
-                className="h-7 px-2 gap-1"
-                onClick={() => setShowReplyInput(!showReplyInput)}
+                className="h-8 gap-1 px-2 text-muted-foreground"
+                onClick={() => setShowReplyInput((open) => !open)}
               >
-                <Reply className="w-3 h-3" />
+                <Reply className="h-3.5 w-3.5" aria-hidden="true" />
                 Reply
               </Button>
             )}
+
             {currentUserId === comment.user_id && (
               <Button
+                type="button"
                 variant="ghost"
                 size="sm"
-                className="h-7 px-2 text-destructive hover:text-destructive"
-                onClick={() => onDelete(comment.id)}
+                className="h-8 px-2 text-muted-foreground hover:text-destructive"
+                onClick={handleDelete}
+                disabled={deleting}
+                aria-label="Delete this comment"
               >
-                <Trash2 className="w-3 h-3" />
+                {deleting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
               </Button>
             )}
           </div>
 
-          {/* Inline Reply Input */}
-          <AnimatePresence>
-            {showReplyInput && (
-              <motion.div
-                initial={{ opacity: 0, height: 0 }}
-                animate={{ opacity: 1, height: "auto" }}
-                exit={{ opacity: 0, height: 0 }}
-                className="mt-2"
-              >
-                <CommentInput
-                  profile={profile}
-                  onSubmit={async (content, imageUrl, mentionedUserIds) => {
-                    await onReply(content, imageUrl, mentionedUserIds);
-                    setShowReplyInput(false);
-                  }}
-                  uploadImage={uploadImage}
-                  placeholder={`Reply to @${comment.user?.username}...`}
-                  onCancel={() => setShowReplyInput(false)}
-                  autoFocus
-                  compact
-                />
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          {/* Replies */}
-          {comment.replies && comment.replies.length > 0 && (
+          {showReplyInput && (
             <div className="mt-2">
-              {!showReplies && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setShowReplies(true)}
-                  className="text-primary text-xs"
-                >
-                  Show {comment.replies.length} replies
-                </Button>
+              <CommentInput
+                profile={profile}
+                onSubmit={async (content, imageUrl, mentionedUserIds) => {
+                  await onReply(content, imageUrl, mentionedUserIds);
+                  setShowReplyInput(false);
+                }}
+                uploadImage={uploadImage}
+                placeholder={
+                  username ? `Reply to @${username}` : "Write a reply"
+                }
+                onCancel={() => setShowReplyInput(false)}
+                autoFocus
+                compact
+              />
+            </div>
+          )}
+
+          {replies.length > 0 && (
+            <div className="mt-2">
+              <button
+                type="button"
+                onClick={() => setShowReplies((open) => !open)}
+                className="text-xs text-muted-foreground hover:text-foreground"
+              >
+                {showReplies ? "Hide" : "Show"} {replies.length}{" "}
+                {replies.length === 1 ? "reply" : "replies"}
+              </button>
+
+              {showReplies && (
+                <div>
+                  {replies.map((reply) => (
+                    <CommentItem
+                      key={reply.id}
+                      comment={reply}
+                      onReact={onReact}
+                      onDelete={onDelete}
+                      currentUserId={currentUserId}
+                      isReply
+                      canReply={false}
+                      onReply={onReply}
+                      uploadImage={uploadImage}
+                      profile={profile}
+                    />
+                  ))}
+                </div>
               )}
-              <AnimatePresence>
-                {showReplies && (
-                  <motion.div
-                    initial={{ opacity: 0, height: 0 }}
-                    animate={{ opacity: 1, height: "auto" }}
-                    exit={{ opacity: 0, height: 0 }}
-                  >
-                    {comment.replies.map((reply) => (
-                      <CommentItem
-                        key={reply.id}
-                        comment={reply}
-                        onReact={onReact}
-                        onDelete={onDelete}
-                        currentUserId={currentUserId}
-                        isReply
-                        canReply={false}
-                        onReply={onReply}
-                        uploadImage={uploadImage}
-                        profile={profile}
-                      />
-                    ))}
-                  </motion.div>
-                )}
-              </AnimatePresence>
             </div>
           )}
         </div>
       </div>
-    </motion.div>
+    </div>
   );
 }

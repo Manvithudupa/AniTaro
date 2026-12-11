@@ -1,148 +1,156 @@
-import { Link } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { MailCheck } from "lucide-react";
+import { toast } from "sonner";
+import { AuthLayout } from "@/components/layout/AuthLayout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
- import { useState, useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
-import { toast } from "sonner";
- import { useNavigate } from "react-router-dom";
 
 export default function SignupPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-   const navigate = useNavigate();
- 
-   // Listen for auth state changes (when email is confirmed)
-   useEffect(() => {
-     const { data: { subscription } } = supabase.auth.onAuthStateChange(
-       async (event, session) => {
-         if (event === "SIGNED_IN" && session) {
-           // Check if profile exists
-           const { data: profile } = await supabase
-             .from("profiles")
-             .select("id")
-             .eq("user_id", session.user.id)
-             .single();
- 
-           if (!profile) {
-             navigate("/profile");
-           } else {
-             navigate("/");
-           }
-         }
-       }
-     );
- 
-     return () => subscription.unsubscribe();
-   }, [navigate]);
+  const [submittedEmail, setSubmittedEmail] = useState<string | null>(null);
+  const navigate = useNavigate();
 
-  const handleSignup = async (e: React.FormEvent) => {
-    e.preventDefault();
+  useEffect(() => {
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange(async (_event, session) => {
+      if (!session) return;
+      const { data: profile } = await supabase
+        .from("profiles")
+        .select("id")
+        .eq("user_id", session.user.id)
+        .maybeSingle();
+      navigate(profile ? "/" : "/profile", { replace: true });
+    });
+
+    return () => subscription.unsubscribe();
+  }, [navigate]);
+
+  const handleSignup = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (loading) return;
+
+    setError(null);
 
     if (password !== confirmPassword) {
-      toast.error("Passwords don't match");
+      setError("Passwords do not match.");
       return;
     }
-
     if (password.length < 6) {
-      toast.error("Password must be at least 6 characters");
+      setError("Use at least 6 characters for your password.");
       return;
     }
 
     setLoading(true);
 
     try {
-      const { error } = await supabase.auth.signUp({
-        email,
+      const { data, error: authError } = await supabase.auth.signUp({
+        email: email.trim(),
         password,
-        options: {
-          emailRedirectTo: window.location.origin,
-        },
+        options: { emailRedirectTo: window.location.origin },
       });
+      if (authError) throw authError;
 
-      if (error) throw error;
+      if (data.session) {
+        navigate("/profile", { replace: true });
+        return;
+      }
 
-      toast.success("Check your email to confirm your account!");
-    } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : "Signup failed";
-      toast.error(message);
+      toast.success("Check your email to confirm your account");
+      setSubmittedEmail(email.trim());
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not create the account.");
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen bg-background flex items-center justify-center p-4">
-      <div className="w-full max-w-md">
-        <div className="text-center mb-8">
-          <Link to="/" className="inline-block">
-            <h1 className="text-3xl font-bold text-gradient">AniTaro</h1>
+    <AuthLayout
+      title="Create an account"
+      subtitle="Save your watchlist and join episode discussions."
+      footer={
+        <>
+          Already have an account?{" "}
+          <Link to="/login" className="text-foreground underline underline-offset-4">
+            Sign in
           </Link>
-          <p className="text-muted-foreground mt-2">Create your account</p>
+        </>
+      }
+    >
+      {submittedEmail ? (
+        <div className="text-center">
+          <MailCheck className="mx-auto h-8 w-8 text-muted-foreground" aria-hidden="true" />
+          <h2 className="mt-4 text-base font-medium">Confirm your email</h2>
+          <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+            We sent a confirmation link to {submittedEmail}. Open it to finish creating your
+            account.
+          </p>
+          <Button asChild variant="outline" className="mt-5 w-full">
+            <Link to="/login">Back to sign in</Link>
+          </Button>
         </div>
-
-        <div className="bg-card p-8 rounded-2xl border border-border">
-          <form onSubmit={handleSignup} className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="email">Email</Label>
-              <Input
-                id="email"
-                type="email"
-                placeholder="you@example.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-                className="bg-muted/50"
-              />
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="password">Password</Label>
-              <Input
-                id="password"
-                type="password"
-                placeholder="••••••••"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-                className="bg-muted/50"
-              />
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="confirmPassword">Confirm Password</Label>
-              <Input
-                id="confirmPassword"
-                type="password"
-                placeholder="••••••••"
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                required
-                className="bg-muted/50"
-              />
-            </div>
-
-            <Button
-              type="submit"
-              className="w-full bg-primary hover:bg-primary/90"
-              disabled={loading}
-            >
-              {loading ? "Creating account..." : "Create Account"}
-            </Button>
-          </form>
-
-          <div className="mt-6 text-center">
-            <p className="text-sm text-muted-foreground">
-              Already have an account?{" "}
-              <Link to="/login" className="text-primary hover:underline">
-                Sign in
-              </Link>
-            </p>
+      ) : (
+        <form onSubmit={handleSignup} className="space-y-5">
+          <div className="space-y-2">
+            <Label htmlFor="email">Email</Label>
+            <Input
+              id="email"
+              type="email"
+              autoComplete="email"
+              placeholder="you@example.com"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              required
+            />
           </div>
-        </div>
-      </div>
-    </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="password">Password</Label>
+            <Input
+              id="password"
+              type="password"
+              autoComplete="new-password"
+              placeholder="At least 6 characters"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              required
+              minLength={6}
+            />
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="confirmPassword">Confirm password</Label>
+            <Input
+              id="confirmPassword"
+              type="password"
+              autoComplete="new-password"
+              placeholder="Repeat your password"
+              value={confirmPassword}
+              onChange={(event) => setConfirmPassword(event.target.value)}
+              required
+              minLength={6}
+            />
+          </div>
+
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
+
+          <Button type="submit" className="w-full" disabled={loading}>
+            {loading ? "Creating account…" : "Create account"}
+          </Button>
+        </form>
+      )}
+    </AuthLayout>
   );
 }

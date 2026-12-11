@@ -1,7 +1,9 @@
-import { useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
-import { Save, User, RefreshCw } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { Loader2, LogIn, RefreshCw, Save, User } from "lucide-react";
+import { toast } from "sonner";
 import Header from "@/components/layout/Header";
+import { SiteFooter } from "@/components/layout/SiteFooter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -14,10 +16,13 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { EmptyState } from "@/components/ui/empty-state";
+import { PosterImage } from "@/components/ui/poster-image";
 import { useAuth } from "@/hooks/useAuth";
 import { useAnilistAvatars } from "@/hooks/useAnilistAvatars";
 import { supabase } from "@/integrations/supabase/client";
-import { toast } from "sonner";
+
+type Gender = "male" | "female" | "other";
 
 export default function ProfilePage() {
   const { user, profile, loading, refreshProfile } = useAuth();
@@ -26,52 +31,48 @@ export default function ProfilePage() {
   const [saving, setSaving] = useState(false);
   const [checkingUsername, setCheckingUsername] = useState(false);
   const [usernameError, setUsernameError] = useState<string | null>(null);
+  const usernameCheckId = useRef(0);
 
   const [formData, setFormData] = useState({
     username: "",
     display_name: "",
-    gender: "" as "male" | "female" | "other" | "",
+    gender: "" as Gender | "",
     bio: "",
     avatar_url: "",
   });
 
-  // 🔥 IMPORTANT: Always fetch same avatar pool (NOT gender based)
-  const {
-    avatars: anilistAvatars,
-    loading: avatarsLoading,
-  } = useAnilistAvatars(); // constant value
+  const { avatars: anilistAvatars, loading: avatarsLoading } = useAnilistAvatars();
 
   useEffect(() => {
     if (!loading && !user) {
-      navigate("/login");
+      navigate("/login", { replace: true });
     }
   }, [user, loading, navigate]);
 
   useEffect(() => {
-    if (profile) {
-      setFormData({
-        username: profile.username || "",
-        display_name: profile.display_name || "",
-        gender: profile.gender || "",
-        bio: profile.bio || "",
-        avatar_url: profile.avatar_url || "",
-      });
-    }
+    if (!profile) return;
+    setFormData({
+      username: profile.username || "",
+      display_name: profile.display_name || "",
+      gender: profile.gender || "",
+      bio: profile.bio || "",
+      avatar_url: profile.avatar_url || "",
+    });
   }, [profile]);
 
-  const checkUsernameAvailability = async (username: string) => {
+  const checkUsernameAvailability = async (username: string): Promise<boolean> => {
     if (!username || username.length < 3) {
-      setUsernameError("Username must be at least 3 characters");
+      setUsernameError("Username must be at least 3 characters.");
       return false;
     }
 
     if (!/^[a-zA-Z0-9_]+$/.test(username)) {
-      setUsernameError(
-        "Username can only contain letters, numbers, and underscores"
-      );
+      setUsernameError("Use letters, numbers, and underscores only.");
       return false;
     }
 
+    const requestId = usernameCheckId.current + 1;
+    usernameCheckId.current = requestId;
     setCheckingUsername(true);
 
     const { data, error } = await supabase
@@ -81,62 +82,60 @@ export default function ProfilePage() {
       .neq("user_id", user?.id || "")
       .maybeSingle();
 
+    if (requestId !== usernameCheckId.current) return false;
+
     setCheckingUsername(false);
 
-    if (data) {
-      setUsernameError("Username is already taken");
+    if (error) {
+      setUsernameError("Could not check that username. Try again.");
       return false;
     }
 
-    if (error) console.error("Error checking username:", error);
+    if (data) {
+      setUsernameError("That username is already taken.");
+      return false;
+    }
 
     setUsernameError(null);
     return true;
   };
 
-  const handleSave = async () => {
-    if (!user) return;
+  const handleSave = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!user || saving) return;
 
-    const isValidUsername = await checkUsernameAvailability(
-      formData.username
-    );
-    if (!isValidUsername) return;
+    const available = await checkUsernameAvailability(formData.username);
+    if (!available) return;
 
     setSaving(true);
 
     try {
+      const values = {
+        username: formData.username,
+        display_name: formData.display_name || null,
+        gender: formData.gender || null,
+        bio: formData.bio || null,
+        avatar_url: formData.avatar_url || null,
+      };
+
       if (profile) {
         const { error } = await supabase
           .from("profiles")
-          .update({
-            username: formData.username,
-            display_name: formData.display_name || null,
-            gender: formData.gender || null,
-            bio: formData.bio || null,
-            avatar_url: formData.avatar_url || null,
-          })
+          .update(values)
           .eq("user_id", user.id);
-
         if (error) throw error;
       } else {
         const { error } = await supabase.from("profiles").insert({
           user_id: user.id,
-          username: formData.username,
-          display_name: formData.display_name || null,
-          gender: formData.gender || null,
-          bio: formData.bio || null,
-          avatar_url: formData.avatar_url || null,
+          ...values,
         });
-
         if (error) throw error;
       }
 
       await refreshProfile();
-      toast.success("Profile saved successfully!");
-    } catch (error: unknown) {
-      const message =
-        error instanceof Error ? error.message : "Failed to save profile";
-      toast.error(message);
+      toast.success("Profile saved");
+    } catch (caught) {
+      toast.error(caught instanceof Error ? caught.message : "Could not save the profile.");
     } finally {
       setSaving(false);
     }
@@ -144,24 +143,40 @@ export default function ProfilePage() {
 
   const generateRandomAvatar = () => {
     if (anilistAvatars.length === 0) return;
-
-    const randomIndex = Math.floor(
-      Math.random() * anilistAvatars.length
-    );
-
-    setFormData((prev) => ({
-      ...prev,
-      avatar_url: anilistAvatars[randomIndex],
-    }));
+    const index = Math.floor(Math.random() * anilistAvatars.length);
+    setFormData((previous) => ({ ...previous, avatar_url: anilistAvatars[index] }));
   };
 
   if (loading) {
     return (
       <div className="min-h-screen bg-background">
         <Header />
-        <div className="pt-20 flex items-center justify-center min-h-[60vh]">
-          <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin" />
+        <div className="shell max-w-4xl py-10">
+          <div className="h-8 w-40 shimmer rounded" />
+          <div className="mt-8 h-96 w-full shimmer rounded-lg" />
         </div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-background">
+        <Header />
+        <main className="shell py-16">
+          <h1 className="sr-only">Profile</h1>
+          <EmptyState
+            icon={LogIn}
+            title="Sign in to edit your profile"
+            description="Your profile stores your display name, avatar, and bio."
+            action={
+              <Link to="/login">
+                <Button>Sign in</Button>
+              </Link>
+            }
+          />
+        </main>
+        <SiteFooter />
       </div>
     );
   }
@@ -170,153 +185,137 @@ export default function ProfilePage() {
     <div className="min-h-screen bg-background">
       <Header />
 
-      <main className="pt-20 pb-16">
-        <div className="container mx-auto px-4 max-w-2xl">
-          <h1 className="text-2xl sm:text-3xl font-bold mb-6 sm:mb-8">
-            Profile Settings
+      <main className="shell max-w-4xl py-10 md:py-14">
+        <div className="mb-8">
+          <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">
+            {profile ? "Profile" : "Set up your profile"}
           </h1>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Signed in as {user.email}
+          </p>
+        </div>
 
-          <div className="bg-card rounded-2xl p-4 sm:p-6 space-y-6">
-            {/* Avatar Section */}
-            <div className="flex flex-col items-center gap-4">
-              <Avatar className="w-20 h-20 sm:w-24 sm:h-24">
-                <AvatarImage src={formData.avatar_url || undefined} />
-                <AvatarFallback className="bg-primary text-primary-foreground text-2xl">
-                  {formData.username?.charAt(0).toUpperCase() || (
-                    <User className="w-8 h-8" />
-                  )}
-                </AvatarFallback>
-              </Avatar>
-
+        <form
+          onSubmit={handleSave}
+          className="space-y-8 rounded-lg border border-border/60 bg-card p-5 sm:p-6"
+        >
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+            <Avatar className="h-20 w-20">
+              <AvatarImage src={formData.avatar_url || undefined} alt="" />
+              <AvatarFallback className="bg-secondary">
+                <User className="h-7 w-7 text-muted-foreground" aria-hidden="true" />
+              </AvatarFallback>
+            </Avatar>
+            <div className="min-w-0">
+              <p className="text-sm font-medium">
+                {formData.display_name || formData.username || "Your profile"}
+              </p>
+              <p className="mt-0.5 text-sm text-muted-foreground">
+                {formData.username ? `@${formData.username}` : "Choose a username and avatar."}
+              </p>
               <Button
+                type="button"
                 variant="outline"
                 size="sm"
+                className="mt-3 gap-2"
                 onClick={generateRandomAvatar}
-                className="gap-2"
-                disabled={anilistAvatars.length === 0}
+                disabled={avatarsLoading || anilistAvatars.length === 0}
               >
-                <RefreshCw className="w-4 h-4" />
-                Random Avatar
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                Random avatar
               </Button>
             </div>
+          </div>
 
-            {/* Avatar Grid */}
-            <div>
-              <Label className="mb-2 block">Choose Avatar</Label>
-
-              {avatarsLoading ? (
-                <div className="grid grid-cols-4 sm:grid-cols-6 gap-3">
-                  {[...Array(12)].map((_, i) => (
-                    <div
-                      key={i}
-                      className="aspect-square rounded-full shimmer"
-                    />
-                  ))}
-                </div>
-              ) : anilistAvatars.length > 0 ? (
-                <div className="grid grid-cols-4 sm:grid-cols-6 gap-3">
-                  {anilistAvatars.map((avatar, index) => (
+          <div>
+            <p className="mb-2 text-sm font-medium">Avatar</p>
+            {avatarsLoading ? (
+              <div className="grid grid-cols-5 gap-2 sm:grid-cols-8">
+                {Array.from({ length: 16 }).map((_, index) => (
+                  <div key={index} className="aspect-square rounded-full shimmer" />
+                ))}
+              </div>
+            ) : anilistAvatars.length > 0 ? (
+              <div className="grid grid-cols-5 gap-2 sm:grid-cols-8">
+                {anilistAvatars.map((avatar, index) => {
+                  const selected = formData.avatar_url === avatar;
+                  return (
                     <button
                       key={avatar}
+                      type="button"
                       onClick={() =>
-                        setFormData((prev) => ({
-                          ...prev,
-                          avatar_url: avatar,
-                        }))
+                        setFormData((previous) => ({ ...previous, avatar_url: avatar }))
                       }
-                      className={`p-1 rounded-lg transition-all ${
-                        formData.avatar_url === avatar
-                          ? "ring-2 ring-primary bg-primary/10"
-                          : "hover:bg-muted"
+                      aria-label={`Use avatar ${index + 1}`}
+                      aria-pressed={selected}
+                      className={`aspect-square overflow-hidden rounded-full border transition-colors ${
+                        selected
+                          ? "border-foreground ring-2 ring-foreground ring-offset-2 ring-offset-card"
+                          : "border-border/60 hover:border-border"
                       }`}
                     >
-                      <div className="w-full aspect-square rounded-full overflow-hidden bg-muted">
-                        <img
-                          src={avatar}
-                          alt={`Avatar ${index + 1}`}
-                          className="w-full h-full object-cover"
-                          loading="lazy"
-                        />
-                      </div>
+                      <PosterImage src={avatar} alt="" />
                     </button>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-sm text-muted-foreground">
-                  No avatars available. Try again later.
-                </p>
-              )}
-            </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                Avatars are unavailable right now. You can still save your profile.
+              </p>
+            )}
+          </div>
 
-            {/* Username */}
+          <div className="grid gap-5 sm:grid-cols-2">
             <div className="space-y-2">
-              <Label htmlFor="username">Username *</Label>
-
+              <Label htmlFor="username">Username</Label>
               <Input
                 id="username"
                 value={formData.username}
-                onChange={(e) => {
-                  setFormData((prev) => ({
-                    ...prev,
-                    username: e.target.value,
-                  }));
+                onChange={(event) => {
+                  setFormData((previous) => ({ ...previous, username: event.target.value }));
                   setUsernameError(null);
                 }}
-                onBlur={() =>
-                  checkUsernameAvailability(formData.username)
-                }
+                onBlur={() => {
+                  if (formData.username.trim()) void checkUsernameAvailability(formData.username);
+                }}
                 placeholder="unique_username"
-                className="bg-muted/50"
+                required
+                aria-describedby={usernameError ? "username-error" : undefined}
               />
-
               {checkingUsername && (
-                <p className="text-sm text-muted-foreground">
-                  Checking availability...
-                </p>
+                <p className="text-xs text-muted-foreground">Checking availability…</p>
               )}
-
               {usernameError && (
-                <p className="text-sm text-destructive">
+                <p id="username-error" role="alert" className="text-xs text-destructive">
                   {usernameError}
                 </p>
               )}
             </div>
 
-            {/* Display Name */}
             <div className="space-y-2">
-              <Label htmlFor="display_name">Display Name</Label>
-
+              <Label htmlFor="display_name">Display name</Label>
               <Input
                 id="display_name"
                 value={formData.display_name}
-                onChange={(e) =>
-                  setFormData((prev) => ({
-                    ...prev,
-                    display_name: e.target.value,
-                  }))
+                onChange={(event) =>
+                  setFormData((previous) => ({ ...previous, display_name: event.target.value }))
                 }
-                placeholder="Your display name"
-                className="bg-muted/50"
+                placeholder="How your name appears"
               />
             </div>
 
-            {/* Gender */}
             <div className="space-y-2">
               <Label htmlFor="gender">Gender</Label>
-
               <Select
-                value={formData.gender}
-                onValueChange={(value: "male" | "female" | "other") =>
-                  setFormData((prev) => ({
-                    ...prev,
-                    gender: value,
-                  }))
+                value={formData.gender || undefined}
+                onValueChange={(value) =>
+                  setFormData((previous) => ({ ...previous, gender: value as Gender }))
                 }
               >
-                <SelectTrigger className="bg-muted/50">
-                  <SelectValue placeholder="Select gender" />
+                <SelectTrigger id="gender">
+                  <SelectValue placeholder="Prefer not to say" />
                 </SelectTrigger>
-
                 <SelectContent>
                   <SelectItem value="male">Male</SelectItem>
                   <SelectItem value="female">Female</SelectItem>
@@ -324,50 +323,47 @@ export default function ProfilePage() {
                 </SelectContent>
               </Select>
             </div>
+          </div>
 
-            {/* Bio */}
-            <div className="space-y-2">
-              <Label htmlFor="bio">Bio</Label>
-
-              <Textarea
-                id="bio"
-                value={formData.bio}
-                onChange={(e) =>
-                  setFormData((prev) => ({
-                    ...prev,
-                    bio: e.target.value,
-                  }))
-                }
-                placeholder="Tell us about yourself..."
-                className="bg-muted/50 min-h-[100px]"
-              />
-            </div>
-
-            {/* Save Button */}
-            <Button
-              onClick={handleSave}
-              disabled={
-                saving ||
-                !formData.username ||
-                !!usernameError
+          <div className="space-y-2">
+            <Label htmlFor="bio">Bio</Label>
+            <Textarea
+              id="bio"
+              value={formData.bio}
+              onChange={(event) =>
+                setFormData((previous) => ({ ...previous, bio: event.target.value }))
               }
-              className="w-full gap-2"
+              placeholder="A short introduction"
+              className="min-h-[104px]"
+            />
+          </div>
+
+          <div className="flex flex-col gap-3 border-t border-border/60 pt-6 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-xs text-muted-foreground">
+              Your username is visible on comments and mentions.
+            </p>
+            <Button
+              type="submit"
+              disabled={saving || !formData.username.trim() || !!usernameError}
+              className="gap-2 sm:w-auto"
             >
               {saving ? (
                 <>
-                  <div className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" />
-                  Saving...
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  Saving…
                 </>
               ) : (
                 <>
-                  <Save className="w-4 h-4" />
-                  Save Profile
+                  <Save className="h-4 w-4" aria-hidden="true" />
+                  Save profile
                 </>
               )}
             </Button>
           </div>
-        </div>
+        </form>
       </main>
+
+      <SiteFooter />
     </div>
   );
 }

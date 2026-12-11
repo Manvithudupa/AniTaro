@@ -1,13 +1,17 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
+import { Search } from "lucide-react";
 import Header from "@/components/layout/Header";
+import { SiteFooter } from "@/components/layout/SiteFooter";
 import AnimeCard from "@/components/anime/AnimeCard";
-import { SkeletonCard } from "@/components/ui/skeleton-card";
+import { POSTER_GRID } from "@/components/anime/AnimeSection";
+import { SkeletonGrid } from "@/components/ui/skeleton-card";
 import { ErrorState } from "@/components/ui/error-state";
+import { EmptyState } from "@/components/ui/empty-state";
+import { PaginationBar } from "@/components/ui/pagination-bar";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { Search, ChevronLeft, ChevronRight } from "lucide-react";
 import { describeKenjitsuError, parsePage, searchAniList } from "@/lib/api";
 import { kenjitsuKeys } from "@/lib/kenjitsu/queries";
 
@@ -15,7 +19,6 @@ export default function SearchPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const query = searchParams.get("q")?.trim() ?? "";
   const page = parsePage(searchParams.get("page"));
-
   const [searchQuery, setSearchQuery] = useState(query);
 
   useEffect(() => {
@@ -30,8 +33,8 @@ export default function SearchPage() {
   });
 
   const updateParams = (updates: Record<string, string | null>) => {
-    setSearchParams((prev) => {
-      const next = new URLSearchParams(prev);
+    setSearchParams((previous) => {
+      const next = new URLSearchParams(previous);
       for (const [key, value] of Object.entries(updates)) {
         if (value === null || value === "") next.delete(key);
         else next.set(key, value);
@@ -40,15 +43,15 @@ export default function SearchPage() {
     });
   };
 
-  const handleSearch = (event: React.FormEvent) => {
+  const handleSearch = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const trimmed = searchQuery.trim();
     if (!trimmed) return;
     updateParams({ q: trimmed, page: "1" });
   };
 
-  const changePage = (newPage: number) => {
-    updateParams({ page: String(newPage) });
+  const changePage = (nextPage: number) => {
+    updateParams({ page: String(nextPage) });
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -58,35 +61,42 @@ export default function SearchPage() {
     <div className="min-h-screen bg-background">
       <Header />
 
-      <main className="pt-24 pb-16">
-        <div className="container mx-auto px-4">
-          <div className="mb-8">
-            <h1 className="text-3xl font-bold mb-4">Search Anime</h1>
-            <form onSubmit={handleSearch} className="flex flex-col sm:flex-row gap-2 max-w-2xl">
-              <div className="relative flex-1">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-muted-foreground" />
-                <Input
-                  type="text"
-                  placeholder="Search for anime..."
-                  value={searchQuery}
-                  onChange={(event) => setSearchQuery(event.target.value)}
-                  className="pl-10 h-12 bg-muted/50"
-                />
-              </div>
-              <Button type="submit" size="lg">
-                Search
-              </Button>
-            </form>
-          </div>
+      <main className="shell py-10 md:py-14">
+        <div className="max-w-2xl">
+          <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">Search</h1>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Find titles from the AniList catalog.
+          </p>
 
+          <form onSubmit={handleSearch} className="mt-6 flex flex-col gap-2 sm:flex-row" role="search">
+            <div className="relative flex-1">
+              <Search
+                className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <Input
+                type="search"
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+                placeholder="Search by title"
+                aria-label="Search by title"
+                className="pl-9"
+              />
+            </div>
+            <Button type="submit">Search</Button>
+          </form>
+        </div>
+
+        <div className="mt-10">
           {query && !error && (
-            <p className="text-muted-foreground mb-4">
-              {isFetching
-                ? "Searching..."
-                : results.length
-                  ? `Found results for "${query}"`
-                  : `No results for "${query}"`}
-            </p>
+            <div className="mb-6 flex flex-wrap items-baseline justify-between gap-2">
+              <p className="text-sm text-muted-foreground">
+                {isFetching ? "Searching…" : `${results.length} results for “${query}”`}
+              </p>
+              {data?.hasNextPage && !isFetching && (
+                <p className="text-xs text-muted-foreground">Page {data.currentPage}</p>
+              )}
+            </div>
           )}
 
           {error ? (
@@ -97,50 +107,48 @@ export default function SearchPage() {
               showHomeLink={false}
             />
           ) : isFetching ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
-              {Array.from({ length: 12 }).map((_, index) => (
-                <SkeletonCard key={index} />
-              ))}
-            </div>
+            <SkeletonGrid count={12} />
           ) : results.length > 0 ? (
             <>
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
-                {results.map((anime, index) => (
-                  <AnimeCard key={anime.id} anime={anime} index={index} />
+              <div className={POSTER_GRID}>
+                {results.map((anime) => (
+                  <AnimeCard key={anime.id} anime={anime} />
                 ))}
               </div>
 
-              <div className="flex items-center justify-center gap-4 mt-8">
-                <Button variant="outline" onClick={() => changePage(page - 1)} disabled={page <= 1}>
-                  <ChevronLeft className="w-4 h-4 mr-1" />
-                  Previous
-                </Button>
-                <span className="text-sm text-muted-foreground">
-                  Page {data?.currentPage ?? page}
-                  {data?.lastPage ? ` of ${data.lastPage}` : ""}
-                </span>
-                <Button
-                  variant="outline"
-                  onClick={() => changePage(page + 1)}
-                  disabled={!data?.hasNextPage}
-                >
-                  Next
-                  <ChevronRight className="w-4 h-4 ml-1" />
-                </Button>
-              </div>
+              <PaginationBar
+                page={page}
+                currentPage={data?.currentPage}
+                lastPage={data?.lastPage}
+                hasNextPage={data?.hasNextPage}
+                onChange={changePage}
+              />
             </>
           ) : query ? (
-            <div className="text-center py-16">
-              <p className="text-lg text-muted-foreground">No anime found matching your search.</p>
-              <p className="text-sm text-muted-foreground mt-2">Try different keywords.</p>
-            </div>
+            <EmptyState
+              icon={Search}
+              title={`No results for “${query}”`}
+              description="Check the spelling or try a shorter title."
+              action={
+                <Button
+                  variant="outline"
+                  onClick={() => updateParams({ q: null, page: null })}
+                >
+                  Clear search
+                </Button>
+              }
+            />
           ) : (
-            <div className="text-center py-16">
-              <p className="text-lg text-muted-foreground">Enter a search term to find anime.</p>
-            </div>
+            <EmptyState
+              icon={Search}
+              title="Search the catalog"
+              description="Enter a title above to find anime, then open a title to start watching."
+            />
           )}
         </div>
       </main>
+
+      <SiteFooter />
     </div>
   );
 }

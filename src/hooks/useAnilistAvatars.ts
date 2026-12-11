@@ -12,34 +12,46 @@ query {
 }
 `;
 
-export const useAnilistAvatars = () => {
+export function useAnilistAvatars() {
   const [avatars, setAvatars] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    const controller = new AbortController();
+
     const fetchAvatars = async () => {
       try {
-        setLoading(true);
-        const res = await fetch("https://graphql.anilist.co", {
+        const response = await fetch("https://graphql.anilist.co", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ query: ANILIST_QUERY }),
+          signal: controller.signal,
         });
-        const json = await res.json();
-        const urls: string[] =
-          json?.data?.Page?.characters
-            ?.map((c: { image: { medium: string } }) => c.image.medium)
-            .filter(Boolean) ?? [];
-        setAvatars(urls);
-      } catch (error) {
-        console.error("Error fetching avatars:", error);
+
+        if (!response.ok) return;
+
+        const json = (await response.json()) as {
+          data?: { Page?: { characters?: Array<{ image?: { medium?: string } }> } };
+        };
+
+        const urls = (json.data?.Page?.characters ?? [])
+          .map((character) => character.image?.medium)
+          .filter((url): url is string => typeof url === "string" && url.length > 0);
+
+        if (!controller.signal.aborted) {
+          setAvatars([...new Set(urls)]);
+        }
+      } catch {
+        // Avatars are optional; the profile form still works without them.
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     };
 
     fetchAvatars();
+
+    return () => controller.abort();
   }, []);
 
   return { avatars, loading };
-};
+}

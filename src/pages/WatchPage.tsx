@@ -1,21 +1,23 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useParams, Link, useSearchParams } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
+  AlertTriangle,
+  Captions,
   ChevronLeft,
   ChevronRight,
-  Captions,
-  Mic,
-  Radio,
-  Settings,
-  Search,
-  Play,
-  SkipForward,
   FastForward,
-  AlertTriangle,
+  Loader2,
+  Mic,
+  Play,
+  Radio,
+  RefreshCw,
+  Search,
+  Settings,
+  SkipForward,
 } from "lucide-react";
-import { motion } from "framer-motion";
 import Header from "@/components/layout/Header";
+import { SiteFooter } from "@/components/layout/SiteFooter";
 import VideoPlayer from "@/components/player/VideoPlayer";
 import CommentSection from "@/components/comments/CommentSection";
 import { ErrorState } from "@/components/ui/error-state";
@@ -23,6 +25,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
+import { PosterImage } from "@/components/ui/poster-image";
+import { SkeletonWatch } from "@/components/ui/skeleton-card";
+import { cn } from "@/lib/utils";
+import { stripHtml } from "@/lib/html";
+import { readFlag, readStorage, writeStorage } from "@/lib/storage";
 import {
   animePath,
   describeKenjitsuError,
@@ -37,20 +44,20 @@ import {
 import { kenjitsuKeys } from "@/lib/kenjitsu/queries";
 import { setContinueWatching } from "@/hooks/useContinueWatching";
 
+const PROVIDER_STORAGE_KEY = "streaming_provider";
 const VERSION_ICONS: Record<AnimeVersion, typeof Captions> = {
   sub: Captions,
   dub: Mic,
   raw: Radio,
 };
 
-const PROVIDER_STORAGE_KEY = "streaming_provider";
-
-function readPreferredProvider(): string | null {
-  try {
-    return localStorage.getItem(PROVIDER_STORAGE_KEY);
-  } catch {
-    return null;
-  }
+function SelectorRow({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="mt-4">
+      <p className="mb-2 text-xs uppercase tracking-[0.12em] text-muted-foreground">{label}</p>
+      <div className="flex flex-wrap gap-2">{children}</div>
+    </div>
+  );
 }
 
 export default function WatchPage() {
@@ -61,20 +68,18 @@ export default function WatchPage() {
   const [selectedServer, setSelectedServer] = useState<string | undefined>(undefined);
   const [sourceError, setSourceError] = useState<string | null>(null);
   const [episodeSearch, setEpisodeSearch] = useState("");
-  const playerRef = useRef<HTMLDivElement>(null);
-  const [playerHeight, setPlayerHeight] = useState<number | null>(null);
-  const [autoplay, setAutoplay] = useState(() => localStorage.getItem("player_autoplay") === "true");
-  const [autoSkipIntro, setAutoSkipIntro] = useState(() => localStorage.getItem("player_autoskip") === "true");
-  const [autoNext, setAutoNext] = useState(() => localStorage.getItem("player_autonext") === "true");
+  const [autoplay, setAutoplay] = useState(() => readFlag("player_autoplay"));
+  const [autoSkipIntro, setAutoSkipIntro] = useState(() => readFlag("player_autoskip"));
+  const [autoNext, setAutoNext] = useState(() => readFlag("player_autonext"));
 
   useEffect(() => {
-    localStorage.setItem("player_autoplay", String(autoplay));
+    writeStorage("player_autoplay", String(autoplay));
   }, [autoplay]);
   useEffect(() => {
-    localStorage.setItem("player_autoskip", String(autoSkipIntro));
+    writeStorage("player_autoskip", String(autoSkipIntro));
   }, [autoSkipIntro]);
   useEffect(() => {
-    localStorage.setItem("player_autonext", String(autoNext));
+    writeStorage("player_autonext", String(autoNext));
   }, [autoNext]);
 
   const metadataQuery = useQuery({
@@ -96,7 +101,7 @@ export default function WatchPage() {
 
   const selectedMapping = useMemo(() => {
     const providerParam = searchParams.get("provider");
-    const stored = readPreferredProvider();
+    const stored = readStorage(PROVIDER_STORAGE_KEY);
     return (
       mappings.find((mapping) => mapping.provider === providerParam) ??
       mappings.find((mapping) => mapping.provider === stored) ??
@@ -123,6 +128,10 @@ export default function WatchPage() {
     [episodes, episodeParam]
   );
 
+  const currentIndex = currentEpisode
+    ? episodes.findIndex((episode) => episode.episodeId === currentEpisode.episodeId)
+    : -1;
+
   const serversQuery = useQuery({
     queryKey: kenjitsuKeys.servers(provider ?? "anikoto", currentEpisode?.episodeId ?? ""),
     queryFn: ({ signal }) =>
@@ -146,13 +155,15 @@ export default function WatchPage() {
     });
   }, [adapter, servers, currentEpisode]);
 
-  const effectiveVersion: AnimeVersion | undefined = !adapter || adapter.versions.length === 0
-    ? undefined
-    : availableVersions.includes(version)
-      ? version
-      : availableVersions[0];
+  const effectiveVersion: AnimeVersion | undefined =
+    !adapter || adapter.versions.length === 0
+      ? undefined
+      : availableVersions.includes(version)
+        ? version
+        : availableVersions[0];
 
-  const versionServers: Server[] = servers && effectiveVersion ? servers[effectiveVersion] ?? [] : [];
+  const versionServers: Server[] =
+    servers && effectiveVersion ? servers[effectiveVersion] ?? [] : [];
 
   useEffect(() => {
     setSelectedServer((current) => resolveSelectedServer(versionServers, current));
@@ -172,8 +183,8 @@ export default function WatchPage() {
         { version: effectiveVersion, server: selectedServer },
         signal
       ),
-    // Wait for the servers request to settle before requesting sources so the
-    // first source request already uses the server the API returned.
+    // Wait for the server list so the first source request already uses a server
+    // the API returned for this episode.
     enabled: !!provider && !!currentEpisode && (!adapter?.hasServers || serversQuery.isFetched),
     retry: 0,
   });
@@ -182,7 +193,6 @@ export default function WatchPage() {
     setSourceError(null);
   }, [currentEpisode?.episodeId, effectiveVersion, selectedServer]);
 
-  // Persist progress keyed by AniList id; the provider is stored alongside it.
   useEffect(() => {
     if (!id || !metadata || !currentEpisode || !provider) return;
     setContinueWatching({
@@ -197,33 +207,31 @@ export default function WatchPage() {
   }, [id, metadata, currentEpisode, provider]);
 
   const selectEpisode = (episodeId: string) => {
-    setSearchParams((prev) => {
-      const next = new URLSearchParams(prev);
+    setSourceError(null);
+    setSearchParams((previous) => {
+      const next = new URLSearchParams(previous);
       if (provider) next.set("provider", provider);
       next.set("ep", episodeId);
       return next;
     });
+    if (window.matchMedia("(max-width: 1023px)").matches) {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
   };
 
   const changeProvider = (nextProvider: string) => {
     if (!isStreamingProviderId(nextProvider)) return;
-    try {
-      localStorage.setItem(PROVIDER_STORAGE_KEY, nextProvider);
-    } catch {
-      // Storage can be unavailable in private modes; the URL param still works.
-    }
-    setSearchParams((prev) => {
-      const next = new URLSearchParams(prev);
+    writeStorage(PROVIDER_STORAGE_KEY, nextProvider);
+    setSourceError(null);
+    setSelectedServer(undefined);
+    setSearchParams((previous) => {
+      const next = new URLSearchParams(previous);
       next.set("provider", nextProvider);
-      // Episode IDs are provider-specific, so the old selection must be dropped.
+      // Episode IDs belong to a provider, so the old selection is dropped.
       next.delete("ep");
       return next;
     });
   };
-
-  const currentIndex = currentEpisode
-    ? episodes.findIndex((episode) => episode.episodeId === currentEpisode.episodeId)
-    : -1;
 
   const goToPreviousEpisode = () => {
     if (currentIndex > 0) selectEpisode(episodes[currentIndex - 1].episodeId);
@@ -235,19 +243,18 @@ export default function WatchPage() {
     }
   };
 
-  useEffect(() => {
-    if (!playerRef.current) return;
-    const observer = new ResizeObserver((entries) => {
-      for (const entry of entries) setPlayerHeight(entry.contentRect.height);
-    });
-    observer.observe(playerRef.current);
-    return () => observer.disconnect();
-  }, [sourcesQuery.isLoading, sourcesQuery.data]);
+  const tryAnotherServer = () => {
+    const alternative = versionServers.find((server) => server.serverName !== selectedServer);
+    setSourceError(null);
+    setSelectedServer(alternative ? alternative.serverName : undefined);
+  };
 
   const filteredEpisodes = episodes.filter((episode) => {
-    if (!episodeSearch.trim()) return true;
     const query = episodeSearch.trim().toLowerCase();
-    return String(episode.number).includes(query) || episode.title?.toLowerCase().includes(query);
+    if (!query) return true;
+    return (
+      String(episode.number).includes(query) || episode.title?.toLowerCase().includes(query)
+    );
   });
 
   if (!id) {
@@ -255,13 +262,15 @@ export default function WatchPage() {
   }
 
   if (metadataQuery.isLoading || mappingsQuery.isLoading) {
-    return <WatchSkeleton />;
+    return <WatchLoading />;
   }
 
   if (metadataQuery.error || !metadataQuery.data) {
     return (
       <WatchError
-        message={metadataQuery.error ? describeKenjitsuError(metadataQuery.error) : "Failed to load anime."}
+        message={
+          metadataQuery.error ? describeKenjitsuError(metadataQuery.error) : "Failed to load anime."
+        }
         onRetry={() => metadataQuery.refetch()}
       />
     );
@@ -277,13 +286,11 @@ export default function WatchPage() {
   }
 
   if (!selectedMapping || !provider || !adapter) {
-    return (
-      <WatchError message="No streaming provider currently maps to this AniList title." />
-    );
+    return <WatchError message="No streaming source maps to this title." />;
   }
 
   if (episodesQuery.isLoading) {
-    return <WatchSkeleton />;
+    return <WatchLoading />;
   }
 
   if (episodesQuery.error) {
@@ -295,132 +302,183 @@ export default function WatchPage() {
     );
   }
 
-  // Stored as the plain AniList ID so notification links (/watch/:id) stay valid.
-  const commentAnimeId = id;
   const providerLabel = adapter.label;
+  const episodeName = currentEpisode
+    ? `Episode ${currentEpisode.number || currentIndex + 1}`
+    : "No episode";
+  const hasSources = (sourcesQuery.data?.sources.length ?? 0) > 0;
+  const loadingSources =
+    !!currentEpisode &&
+    (sourcesQuery.isLoading || (adapter.hasServers && serversQuery.isLoading));
+  const synopsis = stripHtml(metadata.description);
 
   return (
     <div className="min-h-screen bg-background">
       <Header />
 
-      <main className="pt-20 pb-16">
-        <div className="container mx-auto px-4">
-          <div className="flex items-center gap-2 text-sm text-muted-foreground mb-4">
-            <Link to="/" className="hover:text-primary">
-              Home
-            </Link>
-            <ChevronRight className="w-4 h-4" />
-            <Link to={animePath({ id })} className="hover:text-primary line-clamp-1">
-              {metadata.name}
-            </Link>
-            <ChevronRight className="w-4 h-4" />
-            <span className="text-foreground">
-              {currentEpisode ? `Episode ${currentEpisode.number}` : "No episodes"}
-            </span>
-          </div>
+      <main className="shell py-6 lg:py-8">
+        <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+          <Link to="/" className="shrink-0 hover:text-foreground">
+            Home
+          </Link>
+          <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <Link to={animePath({ id })} className="truncate hover:text-foreground">
+            {metadata.name}
+          </Link>
+          <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span className="shrink-0 text-foreground">{episodeName}</span>
+        </nav>
 
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 lg:gap-8">
-            <div className="lg:col-span-2 space-y-4">
-              <div ref={playerRef}>
-                {!currentEpisode ? (
-                  <div className="aspect-video bg-muted rounded-xl flex items-center justify-center">
-                    <p className="text-muted-foreground">No episodes are available for this title.</p>
-                  </div>
-                ) : sourcesQuery.isLoading || (adapter.hasServers && serversQuery.isLoading) ? (
-                  <div className="aspect-video bg-muted rounded-xl flex items-center justify-center">
-                    <div className="flex flex-col items-center gap-4">
-                      <div className="w-12 h-12 border-4 border-primary border-t-transparent rounded-full animate-spin" />
-                      <p className="text-muted-foreground">Loading video...</p>
-                    </div>
-                  </div>
-                ) : sourcesQuery.error ? (
-                  <div className="aspect-video bg-muted rounded-xl flex flex-col items-center justify-center gap-3 p-6 text-center">
-                    <AlertTriangle className="w-8 h-8 text-warning" />
-                    <p className="text-muted-foreground">{describeKenjitsuError(sourcesQuery.error)}</p>
-                    <Button variant="outline" size="sm" onClick={() => sourcesQuery.refetch()}>
-                      Retry source
+        <div className="mt-4 grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
+          <div className="min-w-0 space-y-4">
+            {!currentEpisode ? (
+              <PlayerMessage
+                icon={AlertTriangle}
+                title="No episodes available"
+                description={`${providerLabel} has no episodes for this title.`}
+                actions={
+                  <Link to={animePath({ id })}>
+                    <Button variant="outline" size="sm">
+                      Choose another source
                     </Button>
-                  </div>
-                ) : sourcesQuery.data && sourcesQuery.data.sources.length > 0 ? (
+                  </Link>
+                }
+              />
+            ) : loadingSources ? (
+              <div className="flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-lg border border-border/60 bg-card">
+                <Loader2 className="h-6 w-6 animate-spin text-foreground" aria-hidden="true" />
+                <p className="text-sm text-muted-foreground" role="status">
+                  Preparing stream…
+                </p>
+              </div>
+            ) : sourcesQuery.error ? (
+              <PlayerMessage
+                icon={AlertTriangle}
+                title="Source unavailable"
+                description={describeKenjitsuError(sourcesQuery.error)}
+                actions={
                   <>
-                    <VideoPlayer
-                      key={`${currentEpisode.episodeId}:${effectiveVersion ?? "default"}:${selectedServer ?? "default"}`}
-                      sources={sourcesQuery.data}
-                      autoplay={autoplay}
-                      autoSkipIntro={autoSkipIntro}
-                      autoNext={autoNext}
-                      onEnded={goToNextEpisode}
-                      onSourceError={setSourceError}
-                    />
-                    {sourceError && (
-                      <p className="text-sm text-warning flex items-center gap-2">
-                        <AlertTriangle className="w-4 h-4" />
-                        {sourceError}
-                      </p>
-                    )}
-                    {sourcesQuery.data.note && (
-                      <p className="text-xs text-muted-foreground">{sourcesQuery.data.note}</p>
+                    <Button variant="outline" size="sm" onClick={() => sourcesQuery.refetch()}>
+                      Retry
+                    </Button>
+                    {selectedServer && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setSelectedServer(undefined)}
+                      >
+                        Use default server
+                      </Button>
                     )}
                   </>
-                ) : (
-                  <div className="aspect-video bg-muted rounded-xl flex flex-col items-center justify-center gap-3 p-6 text-center">
-                    <p className="text-muted-foreground">No sources available for this episode.</p>
-                    <p className="text-xs text-muted-foreground">
-                      Try another server, version or streaming source below.
-                    </p>
-                  </div>
-                )}
-              </div>
-
-              <div className="flex items-center justify-between">
-                <Button variant="outline" onClick={goToPreviousEpisode} disabled={currentIndex <= 0}>
-                  <ChevronLeft className="w-4 h-4 mr-1" />
-                  Previous
-                </Button>
-                <span className="text-sm text-muted-foreground">
-                  Episode {currentEpisode?.number ?? 0} of {episodes.length}
-                </span>
-                <Button
-                  variant="outline"
-                  onClick={goToNextEpisode}
-                  disabled={currentIndex < 0 || currentIndex >= episodes.length - 1}
-                >
-                  Next
-                  <ChevronRight className="w-4 h-4 ml-1" />
-                </Button>
-              </div>
-
-              <div className="p-4 bg-card rounded-xl space-y-4">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-sm font-medium">Streaming source:</span>
-                  <span className="text-sm text-muted-foreground">{providerLabel}</span>
-                </div>
-
-                {mappings.length > 1 && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-medium text-muted-foreground">Change:</span>
-                    {mappings.map((mapping) => (
-                      <Button
-                        key={mapping.provider}
-                        variant={mapping.provider === provider ? "default" : "outline"}
-                        size="sm"
-                        onClick={() => changeProvider(mapping.provider)}
-                      >
-                        {getProviderAdapter(mapping.provider).label}
-                      </Button>
-                    ))}
-                  </div>
-                )}
-
-                <div className="flex items-center gap-2 flex-wrap">
-                  <Settings className="w-4 h-4 text-muted-foreground" />
-                  <span className="text-sm font-medium">Version:</span>
-                  {adapter.versions.length === 0 ? (
-                    <span className="text-sm text-muted-foreground">
-                      This provider serves a single version.
+                }
+              />
+            ) : sourcesQuery.data && hasSources ? (
+              <>
+                <VideoPlayer
+                  key={`${currentEpisode.episodeId}:${effectiveVersion ?? "default"}:${selectedServer ?? "default"}`}
+                  sources={sourcesQuery.data}
+                  autoplay={autoplay}
+                  autoSkipIntro={autoSkipIntro}
+                  autoNext={autoNext}
+                  onEnded={goToNextEpisode}
+                  onSourceError={setSourceError}
+                />
+                {sourceError && (
+                  <div
+                    role="alert"
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border/60 bg-card px-3 py-2 text-sm text-muted-foreground"
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      {sourceError}
                     </span>
+                    <Button variant="outline" size="sm" onClick={tryAnotherServer}>
+                      Try another server
+                    </Button>
+                  </div>
+                )}
+                {sourcesQuery.data.note && (
+                  <p className="text-xs text-muted-foreground">{sourcesQuery.data.note}</p>
+                )}
+              </>
+            ) : (
+              <PlayerMessage
+                icon={AlertTriangle}
+                title="No source for this episode"
+                description="Try another server or version, or pick a different streaming source."
+                actions={
+                  <>
+                    <Button variant="outline" size="sm" onClick={() => sourcesQuery.refetch()}>
+                      <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                      Retry
+                    </Button>
+                    {selectedServer && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setSelectedServer(undefined)}
+                      >
+                        Use default server
+                      </Button>
+                    )}
+                  </>
+                }
+              />
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <Button
+                variant="outline"
+                onClick={goToPreviousEpisode}
+                disabled={currentIndex <= 0}
+              >
+                <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+                Previous
+              </Button>
+              <span className="text-sm text-muted-foreground">
+                {episodeName} of {episodes.length}
+              </span>
+              <Button
+                variant="outline"
+                onClick={goToNextEpisode}
+                disabled={currentIndex < 0 || currentIndex >= episodes.length - 1}
+              >
+                Next
+                <ChevronRight className="h-4 w-4" aria-hidden="true" />
+              </Button>
+            </div>
+
+            <section className="rounded-lg border border-border/60 bg-card p-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-medium">Playback</h2>
+                <span className="text-xs text-muted-foreground">{providerLabel}</span>
+              </div>
+
+              {mappings.length > 1 && (
+                <SelectorRow label="Source">
+                  {mappings.map((mapping) => (
+                    <Button
+                      key={mapping.provider}
+                      variant={mapping.provider === provider ? "default" : "outline"}
+                      size="sm"
+                      onClick={() => changeProvider(mapping.provider)}
+                      aria-pressed={mapping.provider === provider}
+                    >
+                      {getProviderAdapter(mapping.provider).label}
+                    </Button>
+                  ))}
+                </SelectorRow>
+              )}
+
+              {adapter.versions.length > 0 && (
+                <SelectorRow label="Version">
+                  {serversQuery.isLoading ? (
+                    <span className="text-sm text-muted-foreground">Checking versions…</span>
                   ) : availableVersions.length === 0 ? (
-                    <span className="text-sm text-muted-foreground">Loading versions...</span>
+                    <span className="text-sm text-muted-foreground">
+                      No version returned for this episode.
+                    </span>
                   ) : (
                     availableVersions.map((candidate) => {
                       const Icon = VERSION_ICONS[candidate];
@@ -429,150 +487,225 @@ export default function WatchPage() {
                           key={candidate}
                           variant={effectiveVersion === candidate ? "default" : "outline"}
                           size="sm"
+                          className="gap-1.5 capitalize"
                           onClick={() => setVersion(candidate)}
-                          className="gap-1 capitalize"
+                          aria-pressed={effectiveVersion === candidate}
                         >
-                          <Icon className="w-4 h-4" />
+                          <Icon className="h-4 w-4" aria-hidden="true" />
                           {candidate}
                         </Button>
                       );
                     })
                   )}
-                </div>
+                </SelectorRow>
+              )}
 
-                {adapter.hasServers && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-medium text-muted-foreground">Server:</span>
-                    {serversQuery.isLoading ? (
-                      <span className="text-sm text-muted-foreground">Loading servers...</span>
-                    ) : serversQuery.error ? (
-                      <span className="text-sm text-muted-foreground">
-                        Servers unavailable — using the provider default.
-                      </span>
-                    ) : versionServers.length === 0 ? (
-                      <span className="text-sm text-muted-foreground">No servers returned for this version.</span>
-                    ) : (
-                      versionServers.map((server) => (
-                        <Button
-                          key={`${server.serverId}-${server.serverName}`}
-                          variant={selectedServer === server.serverName ? "default" : "outline"}
-                          size="sm"
-                          onClick={() => setSelectedServer(server.serverName)}
+              {adapter.hasServers && (
+                <SelectorRow label="Server">
+                  {serversQuery.isLoading ? (
+                    <span className="text-sm text-muted-foreground">Loading servers…</span>
+                  ) : serversQuery.error ? (
+                    <span className="text-sm text-muted-foreground">
+                      Server list unavailable. The provider default will be used.
+                    </span>
+                  ) : versionServers.length === 0 ? (
+                    <span className="text-sm text-muted-foreground">
+                      No servers for this version.
+                    </span>
+                  ) : (
+                    versionServers.map((server) => (
+                      <Button
+                        key={`${server.serverId}-${server.serverName}`}
+                        variant={selectedServer === server.serverName ? "default" : "outline"}
+                        size="sm"
+                        onClick={() => setSelectedServer(server.serverName)}
+                        aria-pressed={selectedServer === server.serverName}
+                      >
+                        {server.serverName}
+                      </Button>
+                    ))
+                  )}
+                </SelectorRow>
+              )}
+            </section>
+
+            <section className="rounded-lg border border-border/60 bg-card p-4">
+              <div className="flex items-center gap-2">
+                <Settings className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                <h2 className="text-sm font-medium">Player settings</h2>
+              </div>
+              <div className="mt-3 grid gap-4 sm:grid-cols-3">
+                <div className="flex min-h-11 items-center justify-between gap-3 sm:flex-col sm:items-start">
+                  <Label htmlFor="autoplay" className="flex items-center gap-2 text-sm">
+                    <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                    Autoplay
+                  </Label>
+                  <Switch id="autoplay" checked={autoplay} onCheckedChange={setAutoplay} />
+                </div>
+                <div className="flex min-h-11 items-center justify-between gap-3 sm:flex-col sm:items-start">
+                  <Label htmlFor="autoskip" className="flex items-center gap-2 text-sm">
+                    <FastForward className="h-3.5 w-3.5" aria-hidden="true" />
+                    Skip intro
+                  </Label>
+                  <Switch
+                    id="autoskip"
+                    checked={autoSkipIntro}
+                    onCheckedChange={setAutoSkipIntro}
+                  />
+                </div>
+                <div className="flex min-h-11 items-center justify-between gap-3 sm:flex-col sm:items-start">
+                  <Label htmlFor="autonext" className="flex items-center gap-2 text-sm">
+                    <SkipForward className="h-3.5 w-3.5" aria-hidden="true" />
+                    Auto next
+                  </Label>
+                  <Switch id="autonext" checked={autoNext} onCheckedChange={setAutoNext} />
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <aside className="min-w-0 lg:sticky lg:top-20">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="text-base font-semibold">Episodes</h2>
+              <span className="text-xs tabular-nums text-muted-foreground">
+                {episodes.length}
+              </span>
+            </div>
+            <div className="overflow-hidden rounded-lg border border-border/60 bg-card">
+              <div className="border-b border-border/60 p-2">
+                <div className="relative">
+                  <Search
+                    className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                  <label htmlFor="episode-search" className="sr-only">
+                    Search episodes
+                  </label>
+                  <Input
+                    id="episode-search"
+                    type="text"
+                    placeholder="Search episodes"
+                    value={episodeSearch}
+                    onChange={(event) => setEpisodeSearch(event.target.value)}
+                    className="h-10 pl-9"
+                  />
+                </div>
+              </div>
+              <div className="max-h-[420px] overflow-y-auto p-1.5 lg:max-h-[calc(100vh-13rem)]">
+                {filteredEpisodes.length === 0 ? (
+                  <p className="px-3 py-6 text-center text-sm text-muted-foreground">
+                    No episodes match.
+                  </p>
+                ) : (
+                  <div className="space-y-1">
+                    {filteredEpisodes.map((episode) => {
+                      const active = currentEpisode?.episodeId === episode.episodeId;
+                      return (
+                        <button
+                          key={episode.episodeId}
+                          type="button"
+                          onClick={() => selectEpisode(episode.episodeId)}
+                          aria-current={active ? "true" : undefined}
+                          className={cn(
+                            "flex min-h-[52px] w-full flex-col justify-center rounded-md border px-3 py-2 text-left transition-colors",
+                            active
+                              ? "border-border bg-secondary"
+                              : "border-transparent hover:bg-secondary/60"
+                          )}
                         >
-                          {server.serverName}
-                        </Button>
-                      ))
-                    )}
+                          <span className="flex items-center justify-between gap-2">
+                            <span className="text-sm font-medium">Episode {episode.number}</span>
+                            <span className="flex items-center gap-1.5">
+                              {episode.hasSub && (
+                                <Captions
+                                  className="h-3.5 w-3.5 text-muted-foreground"
+                                  aria-label="Subtitled"
+                                />
+                              )}
+                              {episode.hasDub && (
+                                <Mic
+                                  className="h-3.5 w-3.5 text-muted-foreground"
+                                  aria-label="Dubbed"
+                                />
+                              )}
+                            </span>
+                          </span>
+                          {episode.title && episode.title !== `Episode ${episode.number}` && (
+                            <span className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">
+                              {episode.title}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
               </div>
+            </div>
+          </aside>
 
-              <div className="p-4 bg-card rounded-xl space-y-3">
-                <div className="flex items-center gap-2 mb-2">
-                  <Settings className="w-4 h-4 text-muted-foreground" />
-                  <span className="text-sm font-medium">Player Settings</span>
+          <div className="min-w-0 space-y-8 lg:col-start-1 lg:row-start-2">
+            <section className="rounded-lg border border-border/60 bg-card p-4">
+              <div className="flex gap-4">
+                <div className="h-28 w-[76px] shrink-0 overflow-hidden rounded border border-border/60 bg-secondary">
+                  <PosterImage src={metadata.poster} alt={metadata.name} />
                 </div>
-                <div className="flex flex-wrap gap-x-6 gap-y-3">
-                  <div className="flex items-center gap-2">
-                    <Switch id="autoplay" checked={autoplay} onCheckedChange={setAutoplay} />
-                    <Label htmlFor="autoplay" className="text-sm flex items-center gap-1.5 cursor-pointer">
-                      <Play className="w-3.5 h-3.5" /> Autoplay
-                    </Label>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Switch id="autoskip" checked={autoSkipIntro} onCheckedChange={setAutoSkipIntro} />
-                    <Label htmlFor="autoskip" className="text-sm flex items-center gap-1.5 cursor-pointer">
-                      <FastForward className="w-3.5 h-3.5" /> Auto Skip Intro
-                    </Label>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Switch id="autonext" checked={autoNext} onCheckedChange={setAutoNext} />
-                    <Label htmlFor="autonext" className="text-sm flex items-center gap-1.5 cursor-pointer">
-                      <SkipForward className="w-3.5 h-3.5" /> Auto Next
-                    </Label>
-                  </div>
-                </div>
-              </div>
-
-              <div className="p-4 bg-card rounded-xl">
-                <div className="flex gap-4">
-                  <img
-                    src={metadata.poster}
-                    alt={metadata.name}
-                    className="w-24 h-32 object-cover rounded-lg"
-                  />
-                  <div>
-                    <h1 className="text-xl font-bold">{metadata.name}</h1>
-                    <p className="text-sm text-muted-foreground line-clamp-3 mt-2">
-                      {metadata.description.replace(/<[^>]*>/g, "")}
+                <div className="min-w-0">
+                  <h1 className="text-lg font-semibold leading-tight">{metadata.name}</h1>
+                  {synopsis && (
+                    <p className="mt-2 line-clamp-3 text-sm leading-relaxed text-muted-foreground">
+                      {synopsis}
                     </p>
-                    <Link
-                      to={animePath({ id })}
-                      className="text-sm text-primary hover:underline mt-2 inline-block"
-                    >
-                      View Details
-                    </Link>
-                  </div>
+                  )}
+                  <Link
+                    to={animePath({ id })}
+                    className="mt-3 inline-flex items-center gap-1 text-sm text-foreground hover:underline"
+                  >
+                    Details
+                    <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Link>
                 </div>
               </div>
+            </section>
 
-              <CommentSection episodeId={currentEpisode?.episodeId ?? ""} animeId={commentAnimeId} />
-            </div>
-
-            <div className="lg:col-span-1">
-              <div className="sticky top-24">
-                <h2 className="text-xl font-bold mb-4">Episodes</h2>
-                <div
-                  className="bg-card rounded-xl flex flex-col"
-                  style={playerHeight && window.innerWidth >= 1024 ? { height: `${playerHeight}px` } : { maxHeight: "500px" }}
-                >
-                  <div className="p-3 border-b border-border/50">
-                    <div className="relative">
-                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                      <Input
-                        type="text"
-                        placeholder="Search episode..."
-                        value={episodeSearch}
-                        onChange={(event) => setEpisodeSearch(event.target.value)}
-                        className="pl-9 bg-muted/50 border-border/50 h-9"
-                      />
-                    </div>
-                  </div>
-                  <div className="flex-1 overflow-y-auto p-3 space-y-2">
-                    {filteredEpisodes.map((episode) => (
-                      <motion.button
-                        key={episode.episodeId}
-                        onClick={() => selectEpisode(episode.episodeId)}
-                        className={`w-full text-left p-3 rounded-lg transition-colors ${
-                          currentEpisode?.episodeId === episode.episodeId
-                            ? "bg-primary/20 text-primary border border-primary/50"
-                            : "hover:bg-muted"
-                        }`}
-                        whileHover={{ scale: 1.02 }}
-                        whileTap={{ scale: 0.98 }}
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="font-medium">Episode {episode.number}</span>
-                          <div className="flex items-center gap-1.5">
-                            {episode.hasSub && <Captions className="w-3.5 h-3.5 text-primary" />}
-                            {episode.hasDub && <Mic className="w-3.5 h-3.5 text-secondary" />}
-                          </div>
-                        </div>
-                        {episode.title && episode.title !== `Episode ${episode.number}` && (
-                          <p className="text-sm text-muted-foreground line-clamp-1 mt-1">{episode.title}</p>
-                        )}
-                      </motion.button>
-                    ))}
-                    {filteredEpisodes.length === 0 && (
-                      <p className="text-sm text-muted-foreground text-center py-4">No episodes found</p>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>
+            {currentEpisode ? (
+              <CommentSection
+                episodeId={currentEpisode.episodeId}
+                animeId={id}
+              />
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                Comments open once an episode is available.
+              </p>
+            )}
           </div>
         </div>
       </main>
+
+      <SiteFooter />
+    </div>
+  );
+}
+
+function PlayerMessage({
+  icon: Icon,
+  title,
+  description,
+  actions,
+}: {
+  icon: typeof AlertTriangle;
+  title: string;
+  description: string;
+  actions?: React.ReactNode;
+}) {
+  return (
+    <div className="flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-lg border border-border/60 bg-card px-6 text-center">
+      <Icon className="h-6 w-6 text-muted-foreground" aria-hidden="true" />
+      <div>
+        <p className="text-sm font-medium">{title}</p>
+        <p className="mt-1 max-w-sm text-sm text-muted-foreground">{description}</p>
+      </div>
+      {actions && <div className="mt-1 flex flex-wrap justify-center gap-2">{actions}</div>}
     </div>
   );
 }
@@ -581,52 +714,17 @@ function WatchError({ message, onRetry }: { message: string; onRetry?: () => voi
   return (
     <div className="min-h-screen bg-background">
       <Header />
-      <div className="pt-16">
-        <ErrorState message={message} onRetry={onRetry} />
-      </div>
+      <ErrorState message={message} onRetry={onRetry} />
+      <SiteFooter />
     </div>
   );
 }
 
-function WatchSkeleton() {
+function WatchLoading() {
   return (
     <div className="min-h-screen bg-background">
       <Header />
-      <div className="pt-20">
-        <div className="container mx-auto px-4 py-4 animate-fade-in">
-          <div className="flex items-center gap-2 mb-4">
-            <div className="h-4 w-12 shimmer rounded" />
-            <div className="h-4 w-4 shimmer rounded" />
-            <div className="h-4 w-32 shimmer rounded" />
-          </div>
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 lg:gap-8">
-            <div className="lg:col-span-2 space-y-4">
-              <div className="aspect-video shimmer rounded-xl" />
-              <div className="flex justify-between">
-                <div className="h-10 w-28 shimmer rounded-lg" />
-                <div className="h-5 w-24 shimmer rounded self-center" />
-                <div className="h-10 w-28 shimmer rounded-lg" />
-              </div>
-              <div className="p-4 bg-card rounded-xl space-y-3">
-                <div className="h-5 w-20 shimmer rounded" />
-                <div className="flex gap-2">
-                  <div className="h-8 w-16 shimmer rounded-lg" />
-                  <div className="h-8 w-16 shimmer rounded-lg" />
-                </div>
-              </div>
-            </div>
-            <div className="lg:col-span-1">
-              <div className="h-7 w-24 shimmer rounded-lg mb-4" />
-              <div className="bg-card rounded-xl p-3 space-y-2">
-                <div className="h-10 shimmer rounded-lg" />
-                {Array.from({ length: 6 }).map((_, index) => (
-                  <div key={index} className="h-12 shimmer rounded-lg" />
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
+      <SkeletonWatch />
     </div>
   );
 }

@@ -1,53 +1,49 @@
-export function SkeletonCard() {
+import { cn } from "@/lib/utils";
+
+const GRID = "grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6";
+
+export function SkeletonCard({ className }: { className?: string }) {
   return (
-    <div className="rounded-xl overflow-hidden animate-fade-in">
-      <div className="aspect-[3/4] shimmer rounded-xl" />
-      <div className="pt-3 space-y-2">
-        <div className="h-4 w-3/4 shimmer rounded-md" />
-        <div className="h-3 w-1/2 shimmer rounded-md" />
+    <div className={cn("space-y-3", className)} aria-hidden="true">
+      <div className="aspect-[2/3] w-full shimmer rounded-md" />
+      <div className="space-y-2">
+        <div className="h-3.5 w-4/5 shimmer rounded" />
+        <div className="h-3 w-1/2 shimmer rounded" />
       </div>
+    </div>
+  );
+}
+
+export function SkeletonGrid({ count = 12 }: { count?: number }) {
+  return (
+    <div className={GRID} aria-hidden="true">
+      {Array.from({ length: count }).map((_, index) => (
+        <SkeletonCard key={index} />
+      ))}
     </div>
   );
 }
 
 export function SkeletonSpotlight() {
   return (
-    <div className="relative w-full h-[70vh] min-h-[500px] max-h-[800px] shimmer">
-      <div className="absolute inset-0 bg-gradient-to-r from-background via-background/80 to-transparent" />
-      <div className="absolute inset-0 bg-gradient-to-t from-background via-transparent to-transparent" />
-      <div className="absolute inset-0 flex items-center">
-        <div className="w-full px-6 md:px-10 lg:px-16">
-          <div className="max-w-2xl space-y-4">
-            <div className="flex gap-3">
-              <div className="h-7 w-32 bg-muted/40 rounded-full" />
-              <div className="h-7 w-16 bg-muted/40 rounded-full" />
-            </div>
-            <div className="space-y-2">
-              <div className="h-12 w-4/5 bg-muted/40 rounded-lg" />
-              <div className="h-12 w-3/5 bg-muted/40 rounded-lg" />
-            </div>
-            <div className="flex gap-3 text-sm">
-              <div className="h-4 w-14 bg-muted/30 rounded" />
-              <div className="h-4 w-20 bg-muted/30 rounded" />
-              <div className="h-4 w-16 bg-muted/30 rounded" />
-            </div>
-            <div className="space-y-2">
-              <div className="h-4 w-full bg-muted/30 rounded" />
-              <div className="h-4 w-5/6 bg-muted/30 rounded" />
-              <div className="h-4 w-2/3 bg-muted/30 rounded" />
-            </div>
-            <div className="flex gap-4 pt-2">
-              <div className="h-12 w-36 bg-muted/40 rounded-xl" />
-              <div className="h-12 w-28 bg-muted/40 rounded-xl" />
-            </div>
+    <div className="relative min-h-[560px] overflow-hidden border-b border-border/60 bg-card/30 md:min-h-[620px]" aria-hidden="true">
+      <div className="shell flex min-h-[560px] items-end pb-12 pt-24 md:min-h-[620px]">
+        <div className="w-full max-w-xl space-y-5">
+          <div className="h-3 w-28 shimmer rounded" />
+          <div className="space-y-3">
+            <div className="h-10 w-4/5 shimmer rounded" />
+            <div className="h-10 w-3/5 shimmer rounded" />
+          </div>
+          <div className="h-3.5 w-56 shimmer rounded" />
+          <div className="space-y-2">
+            <div className="h-3.5 w-full shimmer rounded" />
+            <div className="h-3.5 w-4/5 shimmer rounded" />
+          </div>
+          <div className="flex gap-3 pt-2">
+            <div className="h-11 w-32 shimmer rounded-md" />
+            <div className="h-11 w-28 shimmer rounded-md" />
           </div>
         </div>
-      </div>
-      {/* Dots skeleton */}
-      <div className="absolute bottom-8 left-1/2 -translate-x-1/2 flex items-center gap-2">
-        {Array.from({ length: 5 }).map((_, i) => (
-          <div key={i} className={`h-1.5 rounded-full bg-muted/30 ${i === 0 ? 'w-8' : 'w-1.5'}`} />
-        ))}
       </div>
     </div>
   );
@@ -55,41 +51,47 @@ export function SkeletonSpotlight() {
 
 export function SkeletonSection() {
   return (
-    <section className="py-8 animate-fade-in">
-      <div className="flex items-center justify-between mb-6">
-        <div className="h-7 w-48 shimmer rounded-lg" />
-        <div className="h-5 w-20 shimmer rounded-lg" />
+    <section className="py-10" aria-hidden="true">
+      <div className="mb-6 flex items-end justify-between">
+        <div className="space-y-2">
+          <div className="h-6 w-40 shimmer rounded" />
+          <div className="h-3.5 w-24 shimmer rounded" />
+        </div>
+        <div className="h-3.5 w-16 shimmer rounded" />
       </div>
-      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
-        {Array.from({ length: 6 }).map((_, i) => (
-          <SkeletonCard key={i} />
-        ))}
-      </div>
+      <SkeletonGrid count={6} />
     </section>
   );
 }
 
 export function SkeletonDetails() {
   return (
-    <div className="min-h-screen bg-background animate-fade-in">
-      <div className="h-[50vh] shimmer" />
-      <div className="container mx-auto px-4 -mt-32 relative z-10">
-        <div className="flex flex-col md:flex-row gap-8">
-          <div className="w-48 md:w-64 h-80 md:h-96 shimmer rounded-xl flex-shrink-0 mx-auto md:mx-0" />
-          <div className="flex-1 space-y-4">
-            <div className="h-10 w-3/4 shimmer rounded-lg" />
-            <div className="h-5 w-1/3 shimmer rounded-lg" />
-            <div className="flex gap-3">
-              <div className="h-8 w-16 shimmer rounded-full" />
-              <div className="h-8 w-20 shimmer rounded-full" />
-              <div className="h-8 w-14 shimmer rounded-full" />
+    <div aria-hidden="true">
+      <div className="h-[300px] w-full shimmer md:h-[420px]" />
+      <div className="shell -mt-28 space-y-10 pb-16 md:-mt-40">
+        <div className="flex flex-col gap-8 md:flex-row">
+          <div className="mx-auto w-44 shrink-0 sm:w-52 md:mx-0 md:w-64">
+            <div className="aspect-[2/3] w-full shimmer rounded-lg" />
+            <div className="mt-4 h-11 w-full shimmer rounded-md" />
+          </div>
+          <div className="max-w-2xl flex-1 space-y-5 pt-0 md:pt-24">
+            <div className="h-9 w-3/4 shimmer rounded" />
+            <div className="h-4 w-1/2 shimmer rounded" />
+            <div className="h-4 w-2/3 shimmer rounded" />
+            <div className="space-y-2">
+              <div className="h-3.5 w-full shimmer rounded" />
+              <div className="h-3.5 w-5/6 shimmer rounded" />
+              <div className="h-3.5 w-4/6 shimmer rounded" />
             </div>
-            <div className="space-y-2 pt-2">
-              <div className="h-4 w-full shimmer rounded" />
-              <div className="h-4 w-5/6 shimmer rounded" />
-              <div className="h-4 w-4/6 shimmer rounded" />
-              <div className="h-4 w-3/6 shimmer rounded" />
-            </div>
+            <div className="h-10 w-36 shimmer rounded-md" />
+          </div>
+        </div>
+        <div className="space-y-4">
+          <div className="h-9 w-64 shimmer rounded" />
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+            {Array.from({ length: 8 }).map((_, index) => (
+              <div key={index} className="h-16 shimmer rounded-md" />
+            ))}
           </div>
         </div>
       </div>
@@ -99,36 +101,24 @@ export function SkeletonDetails() {
 
 export function SkeletonWatch() {
   return (
-    <div className="container mx-auto px-4 py-8 animate-fade-in">
-      <div className="flex items-center gap-2 mb-4">
-        <div className="h-4 w-12 shimmer rounded" />
-        <div className="h-4 w-4 shimmer rounded" />
-        <div className="h-4 w-32 shimmer rounded" />
-      </div>
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 lg:gap-8">
-        <div className="lg:col-span-2 space-y-4">
-          <div className="aspect-video shimmer rounded-xl" />
-          <div className="flex justify-between">
-            <div className="h-10 w-28 shimmer rounded-lg" />
-            <div className="h-4 w-24 shimmer rounded" />
-            <div className="h-10 w-28 shimmer rounded-lg" />
-          </div>
-          <div className="p-4 bg-card rounded-xl space-y-3">
-            <div className="h-5 w-24 shimmer rounded" />
-            <div className="flex gap-2">
-              <div className="h-8 w-16 shimmer rounded-lg" />
-              <div className="h-8 w-16 shimmer rounded-lg" />
-            </div>
-          </div>
+    <div className="shell grid grid-cols-1 gap-6 py-6 lg:grid-cols-[minmax(0,1fr)_340px] lg:py-8" aria-hidden="true">
+      <div className="space-y-4">
+        <div className="h-3.5 w-48 shimmer rounded" />
+        <div className="aspect-video w-full shimmer rounded-lg" />
+        <div className="flex items-center justify-between">
+          <div className="h-10 w-28 shimmer rounded-md" />
+          <div className="h-3.5 w-24 shimmer rounded" />
+          <div className="h-10 w-28 shimmer rounded-md" />
         </div>
-        <div className="lg:col-span-1">
-          <div className="h-7 w-24 shimmer rounded-lg mb-4" />
-          <div className="bg-card rounded-xl p-3 space-y-2">
-            <div className="h-10 shimmer rounded-lg" />
-            {Array.from({ length: 8 }).map((_, i) => (
-              <div key={i} className="h-12 shimmer rounded-lg" />
-            ))}
-          </div>
+        <div className="h-36 w-full shimmer rounded-lg" />
+      </div>
+      <div className="space-y-4">
+        <div className="h-6 w-28 shimmer rounded" />
+        <div className="h-11 w-full shimmer rounded-md" />
+        <div className="space-y-2">
+          {Array.from({ length: 7 }).map((_, index) => (
+            <div key={index} className="h-14 w-full shimmer rounded-md" />
+          ))}
         </div>
       </div>
     </div>

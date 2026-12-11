@@ -1,8 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { motion } from "framer-motion";
-import { Play, Captions } from "lucide-react";
 import { animePath, type Anime } from "@/lib/api";
+import { PosterImage } from "@/components/ui/poster-image";
 
 interface TopAnimeTab {
   key: string;
@@ -17,90 +16,78 @@ interface TopAnimeListProps {
 
 export default function TopAnimeList({ tabs, title = "Top 10" }: TopAnimeListProps) {
   const availableTabs = tabs.filter((tab) => tab.animes.length > 0);
-  const [activeKey, setActiveKey] = useState(availableTabs[0]?.key);
+  const [activeKey, setActiveKey] = useState(availableTabs[0]?.key ?? "");
 
   if (availableTabs.length === 0) return null;
 
   const activeTab = availableTabs.find((tab) => tab.key === activeKey) ?? availableTabs[0];
-  const animes = activeTab.animes;
 
   return (
-    <section className="py-8">
-      <div className="flex items-center justify-between mb-6">
-        <h2 className="text-2xl font-bold">{title}</h2>
+    <section className="py-8 md:py-10">
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-lg font-semibold tracking-tight md:text-xl">{title}</h2>
         {availableTabs.length > 1 && (
-          <div className="flex items-center gap-1 p-1 bg-muted rounded-lg">
-            {availableTabs.map((tab) => (
-              <button
-                key={tab.key}
-                onClick={() => setActiveKey(tab.key)}
-                className={`px-4 py-2 text-sm font-medium rounded-md transition-colors ${
-                  activeTab.key === tab.key
-                    ? "bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+          <div
+            role="tablist"
+            aria-label={`${title} categories`}
+            className="flex flex-wrap items-center gap-1 rounded-md border border-border/60 bg-card p-1"
+          >
+            {availableTabs.map((tab) => {
+              const selected = activeTab.key === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => setActiveKey(tab.key)}
+                  className={`rounded px-3 py-1.5 text-xs font-medium transition-colors ${
+                    selected
+                      ? "bg-foreground text-background"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
 
-      <motion.div
-        key={activeTab.key}
-        initial={{ opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.3 }}
-        className="space-y-3"
+      <ol
+        role="tabpanel"
+        className="grid grid-cols-1 gap-x-8 border-t border-border/60 sm:grid-cols-2"
       >
-        {animes.slice(0, 10).map((anime, index) => (
-          <Link
-            key={anime.id}
-            to={animePath(anime)}
-            className="group flex items-center gap-4 p-3 rounded-xl bg-card hover:bg-muted/50 transition-colors"
-          >
-            {/* Rank */}
-            <div
-              className={`w-10 h-10 flex-shrink-0 flex items-center justify-center rounded-lg font-bold text-lg ${
-                index < 3
-                  ? "bg-gradient-primary text-primary-foreground"
-                  : "bg-muted text-muted-foreground"
-              }`}
+        {activeTab.animes.slice(0, 10).map((anime, index) => (
+          <li key={anime.id} className="border-b border-border/60">
+            <Link
+              to={animePath(anime)}
+              className="group flex items-center gap-4 py-3 transition-colors"
             >
-              {index + 1}
-            </div>
-
-            {/* Poster */}
-            <div className="relative w-14 h-20 flex-shrink-0 rounded-lg overflow-hidden">
-              <img
-                src={anime.poster}
-                alt={anime.name}
-                className="w-full h-full object-cover transition-transform group-hover:scale-110"
-              />
-              <div className="absolute inset-0 flex items-center justify-center bg-background/50 opacity-0 group-hover:opacity-100 transition-opacity">
-                <Play className="w-5 h-5 text-primary fill-current" />
+              <span className="w-7 shrink-0 text-sm font-medium tabular-nums text-muted-foreground">
+                {String(index + 1).padStart(2, "0")}
+              </span>
+              <div className="relative h-[62px] w-11 shrink-0 overflow-hidden rounded border border-border/60 bg-secondary">
+                <PosterImage src={anime.poster} alt={anime.name} />
               </div>
-            </div>
-
-            {/* Info */}
-            <div className="flex-1 min-w-0">
-              <h3 className="font-medium line-clamp-2 text-sm group-hover:text-primary transition-colors">
-                {anime.name}
-              </h3>
-              <div className="flex items-center gap-3 mt-1">
-                {anime.totalEpisodes && (
-                  <div className="flex items-center gap-1 text-xs text-muted-foreground">
-                    <Captions className="w-3 h-3 text-primary" />
-                    <span>{anime.totalEpisodes} episodes</span>
-                  </div>
-                )}
-                {anime.type && <span className="text-xs text-muted-foreground">{anime.type}</span>}
+              <div className="min-w-0 flex-1">
+                <p className="line-clamp-1 text-sm font-medium text-foreground">{anime.name}</p>
+                <p className="mt-1 line-clamp-1 text-xs text-muted-foreground">
+                  {[anime.type, anime.year, anime.totalEpisodes ? `${anime.totalEpisodes} ep` : null]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </p>
               </div>
-            </div>
-          </Link>
+              {anime.rating && (
+                <span className="shrink-0 text-sm tabular-nums text-muted-foreground">
+                  {anime.rating}
+                </span>
+              )}
+            </Link>
+          </li>
         ))}
-      </motion.div>
+      </ol>
     </section>
   );
 }
