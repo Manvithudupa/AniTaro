@@ -19,6 +19,11 @@ export default defineConfig(({ mode }) => ({
     VitePWA({
       registerType: "autoUpdate",
       includeAssets: ["favicon.ico", "icon-192.png", "icon-512.png"],
+      workbox: {
+        // The player is only fetched when a watch route opens; do not precache
+        // it for every visitor. Stream responses are never cached.
+        globIgnores: ["**/player-*.js", "**/hls-*.js"],
+      },
       manifest: {
         name: "AniTaro",
         short_name: "AniTaro",
@@ -51,6 +56,29 @@ export default defineConfig(({ mode }) => ({
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
+    },
+  },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id: string) {
+          if (!id.includes("node_modules")) return undefined;
+          if (id.includes("artplayer")) return "player";
+          if (id.includes("hls.js")) return "hls";
+          if (id.includes("@supabase")) return "supabase";
+          if (id.includes("@tanstack")) return "query";
+          if (id.includes("@radix-ui")) return "radix";
+          if (
+            id.includes("node_modules/react/") ||
+            id.includes("node_modules/react-dom/") ||
+            id.includes("node_modules/react-router") ||
+            id.includes("node_modules/scheduler/")
+          ) {
+            return "react";
+          }
+          return undefined;
+        },
+      },
     },
   },
 }));

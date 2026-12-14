@@ -23,6 +23,7 @@ import {
   getCurrentAniListSeason,
   isAniListTopCategory,
   parsePage,
+  shouldRetryRequest,
   toScheduleDate,
   type AniListTopCategory,
   type Anime,
@@ -90,11 +91,6 @@ function formatScheduleDate(value: string): string {
   });
 }
 
-function pretty(value?: string): string | undefined {
-  if (!value) return undefined;
-  return value.charAt(0).toUpperCase() + value.slice(1).toLowerCase();
-}
-
 export default function CategoryPage() {
   const { category } = useParams<{ category?: string }>();
   const location = useLocation();
@@ -103,7 +99,8 @@ export default function CategoryPage() {
   const page = parsePage(searchParams.get("page"));
 
   const season = useMemo(() => getCurrentAniListSeason(), []);
-  const categoryKey = isCategoryKey(category) ? category : undefined;
+  const normalizedCategory = category?.toLowerCase();
+  const categoryKey = isCategoryKey(normalizedCategory) ? normalizedCategory : undefined;
   const meta = categoryKey ? CATEGORY_META[categoryKey] : undefined;
 
   const listQuery = useQuery({
@@ -118,7 +115,7 @@ export default function CategoryPage() {
       return getAniListTop((categoryKey ?? "airing") as AniListTopCategory, page, signal);
     },
     enabled: !!meta && !isSchedule,
-    retry: 1,
+    retry: shouldRetryRequest,
   });
 
   const scheduleDate = parseDate(searchParams.get("date"));
@@ -126,7 +123,7 @@ export default function CategoryPage() {
     queryKey: kenjitsuKeys.anilistSchedule(scheduleDate, page),
     queryFn: ({ signal }) => getAniListAiringSchedule(scheduleDate, page, signal),
     enabled: isSchedule,
-    retry: 1,
+    retry: shouldRetryRequest,
   });
 
   const changePage = useCallback(

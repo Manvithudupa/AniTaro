@@ -37,6 +37,7 @@ export {
   isAbortError,
   isKenjitsuError,
   KenjitsuError,
+  shouldRetryRequest,
   type StreamingProviderId,
 } from "./kenjitsu/client";
 

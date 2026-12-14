@@ -13,6 +13,6 @@ if (typeof window !== "undefined") {
       addEventListener: () => {},
       removeEventListener: () => {},
       dispatchEvent: () => {},
-    }),
+    }) as unknown as MediaQueryList,
   });
 }

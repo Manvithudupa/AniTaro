@@ -15,10 +15,11 @@ import { SiteFooter } from "@/components/layout/SiteFooter";
 import { POSTER_GRID } from "@/components/anime/AnimeSection";
 import { PosterImage } from "@/components/ui/poster-image";
 import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState } from "@/components/ui/error-state";
 import { SkeletonGrid } from "@/components/ui/skeleton-card";
 import { Button } from "@/components/ui/button";
 import { useWatchlist, type WatchlistStatus } from "@/hooks/useWatchlist";
-import { useAuth } from "@/hooks/useAuth";
+import { useAuth } from "@/hooks/auth-context";
 import { animePath } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -33,7 +34,7 @@ type Filter = WatchlistStatus | "all";
 
 export default function WatchlistPage() {
   const { user, loading: authLoading } = useAuth();
-  const { watchlist, loading, removeFromWatchlist } = useWatchlist();
+  const { watchlist, loading, error, removeFromWatchlist, refreshWatchlist } = useWatchlist();
   const [filter, setFilter] = useState<Filter>("all");
   const [removingId, setRemovingId] = useState<string | null>(null);
 
@@ -133,7 +134,14 @@ export default function WatchlistPage() {
         </div>
 
         <div className="mt-8">
-          {loading ? (
+          {error ? (
+            <ErrorState
+              title="Watchlist unavailable"
+              message={error}
+              onRetry={() => refreshWatchlist()}
+              showHomeLink={false}
+            />
+          ) : loading ? (
             <SkeletonGrid count={6} />
           ) : filteredList.length === 0 ? (
             <EmptyState

@@ -5,6 +5,7 @@ import {
   kenjitsuRequest,
   normalizePagination,
   pathSegment,
+  shouldRetryRequest,
 } from "../client";
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -157,5 +158,28 @@ describe("normalizePagination", () => {
       lastPage: null,
       totalPages: 7,
     });
+  });
+});
+
+describe("shouldRetryRequest", () => {
+  const httpError = (status: number) =>
+    new KenjitsuError(`HTTP ${status}`, { kind: "http", url: "https://example", status });
+
+  it("retries retryable failures once", () => {
+    expect(shouldRetryRequest(0, httpError(500))).toBe(true);
+    expect(shouldRetryRequest(0, new KenjitsuError("offline", { kind: "network", url: "https://example" }))).toBe(
+      true
+    );
+  });
+
+  it("never retries client errors, aborts, or an exhausted retry", () => {
+    expect(shouldRetryRequest(0, httpError(400))).toBe(false);
+    expect(shouldRetryRequest(0, httpError(404))).toBe(false);
+    expect(shouldRetryRequest(0, httpError(500))).toBe(true);
+    expect(shouldRetryRequest(1, httpError(500))).toBe(false);
+    expect(
+      shouldRetryRequest(0, new KenjitsuError("aborted", { kind: "aborted", url: "https://example" }))
+    ).toBe(false);
+    expect(shouldRetryRequest(0, new DOMException("Aborted", "AbortError"))).toBe(false);
   });
 });

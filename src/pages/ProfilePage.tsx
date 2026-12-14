@@ -18,14 +18,14 @@ import {
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PosterImage } from "@/components/ui/poster-image";
-import { useAuth } from "@/hooks/useAuth";
+import { useAuth } from "@/hooks/auth-context";
 import { useAnilistAvatars } from "@/hooks/useAnilistAvatars";
 import { supabase } from "@/integrations/supabase/client";
 
 type Gender = "male" | "female" | "other";
 
 export default function ProfilePage() {
-  const { user, profile, loading, refreshProfile } = useAuth();
+  const { user, profile, loading, profileError, refreshProfile } = useAuth();
   const navigate = useNavigate();
 
   const [saving, setSaving] = useState(false);
@@ -194,6 +194,18 @@ export default function ProfilePage() {
             Signed in as {user.email}
           </p>
         </div>
+
+        {profileError && (
+          <div
+            role="alert"
+            className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-md border border-border/60 bg-card px-3 py-2 text-sm text-muted-foreground"
+          >
+            <span>Your profile could not be loaded. {profileError}</span>
+            <Button variant="outline" size="sm" onClick={() => void refreshProfile()}>
+              Retry
+            </Button>
+          </div>
+        )}
 
         <form
           onSubmit={handleSave}

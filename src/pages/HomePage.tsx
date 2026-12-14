@@ -22,6 +22,16 @@ import {
   type ContinueWatchingEntry,
 } from "@/hooks/useContinueWatching";
 
+const SECTION_LABELS: Record<string, string> = {
+  spotlight: "spotlight",
+  trending: "trending",
+  popular: "popular",
+  topRated: "top rated",
+  thisSeason: "this season",
+  upcoming: "upcoming",
+  airingToday: "airing today",
+};
+
 export default function HomePage() {
   const [continueWatching, setContinueWatching] = useState<ContinueWatchingEntry[]>([]);
 
@@ -72,6 +82,29 @@ export default function HomePage() {
           ) : null}
 
           <main className="shell pb-8 pt-4">
+            {data && data.failedSections.length > 0 && (
+              <div
+                role="status"
+                className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-md border border-border/60 bg-card px-3 py-2 text-sm text-muted-foreground"
+              >
+                <span>
+                  Some sections could not be loaded:{" "}
+                  {data.failedSections
+                    .map((section) => SECTION_LABELS[section] ?? section)
+                    .join(", ")}
+                  .
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => refetch()}
+                  disabled={isLoading}
+                >
+                  Retry
+                </Button>
+              </div>
+            )}
+
             {continueWatching.length > 0 && (
               <section className="py-8 md:py-10">
                 <SectionHeader

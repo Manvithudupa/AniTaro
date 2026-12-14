@@ -23,10 +23,12 @@ import {
   getAniListRelated,
   getProviderAdapter,
   isStreamingProviderId,
+  shouldRetryRequest,
   watchPath,
 } from "@/lib/api";
 import { kenjitsuKeys } from "@/lib/kenjitsu/queries";
 import { getContinueWatchingForAnime } from "@/hooks/useContinueWatching";
+import { isValidAniListId } from "@/lib/validation";
 
 const PROVIDER_STORAGE_KEY = "streaming_provider";
 const TAB_TRIGGER =
@@ -94,20 +96,21 @@ function DetailsError({
 
 export default function AnimeDetailsPage() {
   const { id } = useParams<{ id: string }>();
+  const animeId = isValidAniListId(id) ? id : null;
   const [searchParams, setSearchParams] = useSearchParams();
 
   const metadataQuery = useQuery({
-    queryKey: kenjitsuKeys.anilistDetails(id ?? ""),
-    queryFn: ({ signal }) => getAniListAnime(id!, signal),
-    enabled: !!id,
-    retry: 1,
+    queryKey: kenjitsuKeys.anilistDetails(animeId ?? ""),
+    queryFn: ({ signal }) => getAniListAnime(animeId!, signal),
+    enabled: !!animeId,
+    retry: shouldRetryRequest,
   });
 
   const mappingsQuery = useQuery({
-    queryKey: kenjitsuKeys.anilistMappings(id ?? ""),
-    queryFn: ({ signal }) => getAniListMappings(id!, signal),
-    enabled: !!id,
-    retry: 1,
+    queryKey: kenjitsuKeys.anilistMappings(animeId ?? ""),
+    queryFn: ({ signal }) => getAniListMappings(animeId!, signal),
+    enabled: !!animeId,
+    retry: shouldRetryRequest,
     staleTime: 30 * 60 * 1000,
   });
 
@@ -115,10 +118,12 @@ export default function AnimeDetailsPage() {
 
   const selectedMapping = useMemo(() => {
     const providerParam = searchParams.get("provider");
+    const validParam = isStreamingProviderId(providerParam) ? providerParam : undefined;
     const stored = readStorage(PROVIDER_STORAGE_KEY);
+    const validStored = isStreamingProviderId(stored) ? stored : undefined;
     return (
-      mappings.find((mapping) => mapping.provider === providerParam) ??
-      mappings.find((mapping) => mapping.provider === stored) ??
+      mappings.find((mapping) => mapping.provider === validParam) ??
+      mappings.find((mapping) => mapping.provider === validStored) ??
       mappings[0]
     );
   }, [mappings, searchParams]);
@@ -131,28 +136,28 @@ export default function AnimeDetailsPage() {
     queryFn: ({ signal }) =>
       getProviderAdapter(selectedMapping!.provider).episodes(selectedMapping!.id, signal),
     enabled: !!selectedMapping,
-    retry: 1,
+    retry: shouldRetryRequest,
   });
 
   const charactersQuery = useQuery({
-    queryKey: kenjitsuKeys.anilistCharacters(id ?? ""),
-    queryFn: ({ signal }) => getAniListCharacters(id!, signal),
-    enabled: !!id,
+    queryKey: kenjitsuKeys.anilistCharacters(animeId ?? ""),
+    queryFn: ({ signal }) => getAniListCharacters(animeId!, signal),
+    enabled: !!animeId,
     retry: 0,
     staleTime: 30 * 60 * 1000,
   });
 
   const relatedQuery = useQuery({
-    queryKey: kenjitsuKeys.anilistRelated(id ?? ""),
-    queryFn: ({ signal }) => getAniListRelated(id!, signal),
-    enabled: !!id,
+    queryKey: kenjitsuKeys.anilistRelated(animeId ?? ""),
+    queryFn: ({ signal }) => getAniListRelated(animeId!, signal),
+    enabled: !!animeId,
     retry: 0,
     staleTime: 30 * 60 * 1000,
   });
 
   const continueWatching = useMemo(
-    () => (id ? getContinueWatchingForAnime(id) : null),
-    [id]
+    () => (animeId ? getContinueWatchingForAnime(animeId) : null),
+    [animeId]
   );
 
   const selectProvider = (provider: string) => {
@@ -165,8 +170,8 @@ export default function AnimeDetailsPage() {
     });
   };
 
-  if (!id) {
-    return <DetailsError message="No anime was selected." />;
+  if (!id || !animeId) {
+    return <DetailsError message="This title link is not valid. Open a title from the catalog." />;
   }
 
   if (metadataQuery.isLoading) {

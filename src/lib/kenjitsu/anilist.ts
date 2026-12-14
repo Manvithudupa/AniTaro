@@ -8,6 +8,7 @@ import type {
   Anime,
   AnimeMetadata,
   HomeData,
+  HomeSectionKey,
   Paginated,
   ProviderMapping,
   SpotlightAnime,
@@ -327,6 +328,18 @@ export async function getAniListHome(signal?: AbortSignal): Promise<HomeData> {
   const { season, year } = getCurrentAniListSeason();
   const today = toScheduleDate();
 
+  const sections: HomeSectionKey[] = [
+    "spotlight",
+    "trending",
+    "popular",
+    "topRated",
+    "thisSeason",
+    "upcoming",
+    "airingToday",
+  ];
+
+  // Each endpoint is requested exactly once; these are the seven distinct
+  // AniList lists the home page renders.
   const requests = await Promise.allSettled([
     getAniListTop("airing", 1, signal),
     getAniListTop("trending", 1, signal),
@@ -361,5 +374,8 @@ export async function getAniListHome(signal?: AbortSignal): Promise<HomeData> {
     upcoming: ok(5, empty).items,
     airingToday: ok(6, empty).items,
     seasonLabel: formatSeasonLabel(season, year),
+    failedSections: sections.filter(
+      (_section, index) => requests[index].status === "rejected"
+    ),
   };
 }

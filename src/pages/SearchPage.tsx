@@ -12,12 +12,18 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { PaginationBar } from "@/components/ui/pagination-bar";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { describeKenjitsuError, parsePage, searchAniList } from "@/lib/api";
+import {
+  describeKenjitsuError,
+  parsePage,
+  searchAniList,
+  shouldRetryRequest,
+} from "@/lib/api";
 import { kenjitsuKeys } from "@/lib/kenjitsu/queries";
 
 export default function SearchPage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const query = searchParams.get("q")?.trim() ?? "";
+  // Bound the query so a hand-edited URL cannot trigger an oversized request.
+  const query = (searchParams.get("q") ?? "").trim().slice(0, 100);
   const page = parsePage(searchParams.get("page"));
   const [searchQuery, setSearchQuery] = useState(query);
 
@@ -29,7 +35,7 @@ export default function SearchPage() {
     queryKey: kenjitsuKeys.anilistSearch(query, page),
     queryFn: ({ signal }) => searchAniList(query, page, signal),
     enabled: query.length > 0,
-    retry: 1,
+    retry: shouldRetryRequest,
   });
 
   const updateParams = (updates: Record<string, string | null>) => {

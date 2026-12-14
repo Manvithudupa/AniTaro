@@ -38,11 +38,13 @@ import {
   getProviderAdapter,
   isStreamingProviderId,
   resolveSelectedServer,
+  shouldRetryRequest,
   type AnimeVersion,
   type Server,
 } from "@/lib/api";
 import { kenjitsuKeys } from "@/lib/kenjitsu/queries";
 import { setContinueWatching } from "@/hooks/useContinueWatching";
+import { isValidAniListId, isValidEpisodeId } from "@/lib/validation";
 
 const PROVIDER_STORAGE_KEY = "streaming_provider";
 const VERSION_ICONS: Record<AnimeVersion, typeof Captions> = {
@@ -62,6 +64,7 @@ function SelectorRow({ label, children }: { label: string; children: React.React
 
 export default function WatchPage() {
   const { id } = useParams<{ id: string }>();
+  const animeId = isValidAniListId(id) ? id : null;
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [version, setVersion] = useState<AnimeVersion>("sub");
@@ -83,28 +86,30 @@ export default function WatchPage() {
   }, [autoNext]);
 
   const metadataQuery = useQuery({
-    queryKey: kenjitsuKeys.anilistDetails(id ?? ""),
-    queryFn: ({ signal }) => getAniListAnime(id!, signal),
-    enabled: !!id,
-    retry: 1,
+    queryKey: kenjitsuKeys.anilistDetails(animeId ?? ""),
+    queryFn: ({ signal }) => getAniListAnime(animeId!, signal),
+    enabled: !!animeId,
+    retry: shouldRetryRequest,
   });
 
   const mappingsQuery = useQuery({
-    queryKey: kenjitsuKeys.anilistMappings(id ?? ""),
-    queryFn: ({ signal }) => getAniListMappings(id!, signal),
-    enabled: !!id,
-    retry: 1,
+    queryKey: kenjitsuKeys.anilistMappings(animeId ?? ""),
+    queryFn: ({ signal }) => getAniListMappings(animeId!, signal),
+    enabled: !!animeId,
+    retry: shouldRetryRequest,
     staleTime: 30 * 60 * 1000,
   });
 
   const mappings = useMemo(() => mappingsQuery.data ?? [], [mappingsQuery.data]);
 
   const selectedMapping = useMemo(() => {
-    const providerParam = searchParams.get("provider");
+    const requestedProvider = searchParams.get("provider");
+    const validRequested = isStreamingProviderId(requestedProvider) ? requestedProvider : undefined;
     const stored = readStorage(PROVIDER_STORAGE_KEY);
+    const validStored = isStreamingProviderId(stored) ? stored : undefined;
     return (
-      mappings.find((mapping) => mapping.provider === providerParam) ??
-      mappings.find((mapping) => mapping.provider === stored) ??
+      mappings.find((mapping) => mapping.provider === validRequested) ??
+      mappings.find((mapping) => mapping.provider === validStored) ??
       mappings[0]
     );
   }, [mappings, searchParams]);
@@ -116,7 +121,7 @@ export default function WatchPage() {
     queryKey: kenjitsuKeys.episodes(provider ?? "anikoto", selectedMapping?.id ?? ""),
     queryFn: ({ signal }) => getProviderAdapter(provider!).episodes(selectedMapping!.id, signal),
     enabled: !!provider && !!selectedMapping,
-    retry: 1,
+    retry: shouldRetryRequest,
   });
 
   const metadata = metadataQuery.data;
@@ -124,9 +129,33 @@ export default function WatchPage() {
 
   const episodeParam = searchParams.get("ep");
   const currentEpisode = useMemo(
-    () => episodes.find((episode) => episode.episodeId === episodeParam) ?? episodes[0],
+    () =>
+      episodes.find((episode) => episode.episodeId === episodeParam) ?? episodes[0],
     [episodes, episodeParam]
   );
+
+  // Keep the URL in sync with what is actually playing, so refresh and
+  // back/forward always restore a valid provider and episode.
+  useEffect(() => {
+    if (!provider || episodesQuery.isLoading || episodes.length === 0) return;
+    const next = new URLSearchParams(searchParams);
+    let changed = false;
+
+    if (next.get("provider") !== provider) {
+      next.set("provider", provider);
+      changed = true;
+    }
+    if (
+      currentEpisode &&
+      (!isValidEpisodeId(next.get("ep")) ||
+        !episodes.some((episode) => episode.episodeId === next.get("ep")))
+    ) {
+      next.set("ep", currentEpisode.episodeId);
+      changed = true;
+    }
+
+    if (changed) setSearchParams(next, { replace: true });
+  }, [provider, episodes, currentEpisode, episodesQuery.isLoading, searchParams, setSearchParams]);
 
   const currentIndex = currentEpisode
     ? episodes.findIndex((episode) => episode.episodeId === currentEpisode.episodeId)
@@ -194,17 +223,17 @@ export default function WatchPage() {
   }, [currentEpisode?.episodeId, effectiveVersion, selectedServer]);
 
   useEffect(() => {
-    if (!id || !metadata || !currentEpisode || !provider) return;
+    if (!animeId || !metadata || !currentEpisode || !provider) return;
     setContinueWatching({
       provider,
-      animeId: id,
+      animeId,
       animeName: metadata.name,
       animePoster: metadata.poster,
       episodeId: currentEpisode.episodeId,
       episodeNumber: currentEpisode.number,
       timestamp: Date.now(),
     });
-  }, [id, metadata, currentEpisode, provider]);
+  }, [animeId, metadata, currentEpisode, provider]);
 
   const selectEpisode = (episodeId: string) => {
     setSourceError(null);
@@ -257,8 +286,8 @@ export default function WatchPage() {
     );
   });
 
-  if (!id) {
-    return <WatchError message="No anime was selected." />;
+  if (!id || !animeId) {
+    return <WatchError message="This watch link is not valid. Open a title from the catalog." />;
   }
 
   if (metadataQuery.isLoading || mappingsQuery.isLoading) {
@@ -322,7 +351,7 @@ export default function WatchPage() {
             Home
           </Link>
           <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <Link to={animePath({ id })} className="truncate hover:text-foreground">
+          <Link to={animePath({ id: animeId })} className="truncate hover:text-foreground">
             {metadata.name}
           </Link>
           <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -337,11 +366,11 @@ export default function WatchPage() {
                 title="No episodes available"
                 description={`${providerLabel} has no episodes for this title.`}
                 actions={
-                  <Link to={animePath({ id })}>
-                    <Button variant="outline" size="sm">
-                      Choose another source
-                    </Button>
-                  </Link>
+                                      <Link to={animePath({ id: animeId })}>
+                      <Button variant="outline" size="sm">
+                        Choose another source
+                      </Button>
+                    </Link>
                 }
               />
             ) : loadingSources ? (
@@ -358,7 +387,12 @@ export default function WatchPage() {
                 description={describeKenjitsuError(sourcesQuery.error)}
                 actions={
                   <>
-                    <Button variant="outline" size="sm" onClick={() => sourcesQuery.refetch()}>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => sourcesQuery.refetch()}
+                      disabled={sourcesQuery.isFetching}
+                    >
                       Retry
                     </Button>
                     {selectedServer && (
@@ -409,7 +443,12 @@ export default function WatchPage() {
                 description="Try another server or version, or pick a different streaming source."
                 actions={
                   <>
-                    <Button variant="outline" size="sm" onClick={() => sourcesQuery.refetch()}>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => sourcesQuery.refetch()}
+                      disabled={sourcesQuery.isFetching}
+                    >
                       <RefreshCw className="h-4 w-4" aria-hidden="true" />
                       Retry
                     </Button>
@@ -658,7 +697,7 @@ export default function WatchPage() {
                     </p>
                   )}
                   <Link
-                    to={animePath({ id })}
+                    to={animePath({ id: animeId })}
                     className="mt-3 inline-flex items-center gap-1 text-sm text-foreground hover:underline"
                   >
                     Details
@@ -671,7 +710,7 @@ export default function WatchPage() {
             {currentEpisode ? (
               <CommentSection
                 episodeId={currentEpisode.episodeId}
-                animeId={id}
+                animeId={animeId}
               />
             ) : (
               <p className="text-sm text-muted-foreground">

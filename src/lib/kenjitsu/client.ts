@@ -234,6 +234,18 @@ export async function kenjitsuRequest<T>(
   }
 }
 
+/**
+ * Shared TanStack Query retry policy: one retry, never for aborts, 4xx or
+ * other client errors. Timeouts, network failures and 5xx are retryable.
+ */
+export function shouldRetryRequest(failureCount: number, error: unknown): boolean {
+  if (isAbortError(error)) return false;
+  if (isKenjitsuError(error) && error.status !== undefined && error.status < 500) {
+    return false;
+  }
+  return failureCount < 1;
+}
+
 /** Returns the first string that is present and non-empty. */
 export function firstString(...values: Array<string | null | undefined>): string | undefined {
   for (const value of values) {

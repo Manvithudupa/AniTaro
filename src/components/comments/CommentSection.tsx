@@ -18,9 +18,10 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { useComments, type Comment } from "@/hooks/useComments";
-import { useAuth } from "@/hooks/useAuth";
+import { useAuth } from "@/hooks/auth-context";
 import { supabase } from "@/integrations/supabase/client";
 import { cn } from "@/lib/utils";
+import { COMMENT_MAX_LENGTH, validateCommentImage } from "@/lib/validation";
 
 interface CommentSectionProps {
   episodeId: string;
@@ -42,8 +43,16 @@ function relativeTime(value: string): string {
 
 export default function CommentSection({ episodeId, animeId }: CommentSectionProps) {
   const { user, profile } = useAuth();
-  const { comments, loading, addComment, reactToComment, deleteComment, uploadImage } =
-    useComments(episodeId, animeId);
+  const {
+    comments,
+    loading,
+    error,
+    addComment,
+    reactToComment,
+    deleteComment,
+    uploadImage,
+    refreshComments,
+  } = useComments(episodeId, animeId);
 
   const totalCount = comments.reduce(
     (total, comment) => total + 1 + (comment.replies?.length ?? 0),
@@ -77,6 +86,18 @@ export default function CommentSection({ episodeId, animeId }: CommentSectionPro
           }}
           uploadImage={uploadImage}
         />
+      )}
+
+      {error && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border/60 bg-card px-3 py-2 text-sm text-muted-foreground"
+        >
+          <span>{error}</span>
+          <Button variant="outline" size="sm" onClick={() => refreshComments()}>
+            Retry
+          </Button>
+        </div>
       )}
 
       {loading ? (
@@ -234,8 +255,10 @@ function CommentInput({
   const handleImageSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) {
-      setPostError("Images must be smaller than 5 MB.");
+    const validationError = validateCommentImage(file);
+    if (validationError) {
+      setPostError(validationError);
+      event.target.value = "";
       return;
     }
     setPostError(null);
@@ -303,6 +326,7 @@ function CommentInput({
               placeholder={placeholder || "Write a comment. Use @ to mention someone."}
               value={text}
               onChange={handleTextChange}
+              maxLength={COMMENT_MAX_LENGTH}
               className={cn("resize-none bg-background/60", compact ? "min-h-[60px]" : "min-h-[84px]")}
             />
 
@@ -364,7 +388,7 @@ function CommentInput({
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/*"
+              accept="image/jpeg,image/png,image/webp,image/gif"
               onChange={handleImageSelect}
               className="hidden"
               aria-hidden="true"

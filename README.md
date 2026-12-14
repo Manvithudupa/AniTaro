@@ -27,8 +27,7 @@ media; its documentation lives at <https://kenjitsu-documentation.vercel.app/doc
 - **Backend**: Supabase (database, auth, storage)
 - **Catalog**: [AniList](https://anilist.co) through the Kenjitsu API
 - **Streaming**: Anikoto, AnimeHeaven, Anipm, Anizone, KickAssAnime through the Kenjitsu API
-- **Video player**: ArtPlayer with HLS.js
-- **Animations**: Framer Motion
+- **Video player**: ArtPlayer with HLS.js (loaded only on watch routes)
 
 ## Configuration
 
@@ -153,15 +152,27 @@ Useful checks:
 ```sh
 npm run lint
 npm run test
+npm run typecheck
 npm run build
 ```
 
-Live API smoke tests are opt-in because they need network access. They exercise the full
-AniList → mapping → episodes → sources flow:
+`npm run build` runs Vite and then a bundle-budget check. The budget only counts the
+JavaScript reachable through static imports from the entry chunk; lazy route chunks and the
+watch-only ArtPlayer/HLS chunks are excluded. The current budget is 240 KB gzip for the
+initial JavaScript.
+
+Live API smoke tests are opt-in because they need network access and a working external API.
+They exercise the full AniList → mapping → episodes → sources flow:
 
 ```sh
+npm run test:live
+# equivalent direct invocation:
 KENJITSU_LIVE=1 npx vitest run src/lib/kenjitsu/__tests__/live.test.ts
 ```
+
+Ordinary `npm run test` never calls the network; the live suite is skipped unless
+`KENJITSU_LIVE=1` is set. Keep live smoke tests out of required pull-request checks because
+Kenjitsu and its upstream providers can be unavailable independently of this repository.
 
 ## Database
 
@@ -173,9 +184,54 @@ The Supabase schema lives in `supabase/migrations`:
 - `notifications` — replies, likes, mentions, new episodes
 - `anime_subscriptions` — new-episode notifications
 
-All tables use Row Level Security. Continue-watching progress is stored locally under
-`continue_watching_v2`, keyed by AniList ID with the provider and provider episode ID stored
-alongside it, so it needs no schema change.
+All tables use Row Level Security. `20261214000000_hardening.sql` adds the indexes used by the
+real query patterns (comments by episode, replies by parent, reactions by comment, notifications
+by user/date, watchlist by user/date) and closes the notification/mention write paths.
+
+Clients cannot insert notifications or mentions directly. Two `SECURITY DEFINER` functions own
+those writes and verify the actor from `auth.uid()`:
+
+- `create_comment_notifications(comment_id, mentioned_user_ids)` — requires the caller to be the
+  comment author, validates mentioned profiles, and writes reply/mention notifications;
+- `notify_comment_like(comment_id)` — requires an existing like from the caller and never notifies
+  the comment author about their own like.
+
+The migration also constrains comment length (2000 characters), requires replies to belong to the
+same episode as their parent, scopes comment-image uploads to the uploader's own folder, and caps
+the bucket at 5 MB per JPEG/PNG/WebP/GIF file.
+
+Continue-watching progress is stored locally under `continue_watching_v2`, keyed by AniList ID
+with the provider and provider episode ID stored alongside it, so it needs no schema change. All
+reads and writes go through the guarded storage helper; malformed or unplayable entries are
+discarded rather than breaking the page.
+
+## Security and reliability notes
+
+- Only AniList IDs appear in catalog routes. Provider IDs stay inside `?provider=` and `?ep=` and
+  are validated before any API call.
+- Query retries are one attempt, and only for network, timeout, and 5xx failures. Aborted requests
+  and 4xx responses are never retried.
+- Home sections settle independently; a failed section leaves the rest of the page usable and
+  shows a retry action.
+- Route components are lazy-loaded. The watch route is the only place that pulls in ArtPlayer and
+  HLS.js, and the PWA precache excludes those chunks. Stream responses are never cached by the
+  service worker.
+
+## Known limitations
+
+- The Supabase client uses hand-maintained schema types in
+  `src/integrations/supabase/types.ts`. Regenerating them with a newer CLI is fine, but the
+  generated relationship metadata has previously failed to infer under `strictNullChecks`, so the
+  project keeps `strictNullChecks` off while enabling `noImplicitAny`, unused checks, and the other
+  strict-family flags documented in `tsconfig.app.json`.
+- `hls.js` is a single ~523 KB minified chunk. It is intentionally lazy and excluded from the
+  initial budget; Vite still prints its generic 500 KB chunk warning during the build.
+- Live AniList/Kenjitsu results depend on external uptime and provider mappings. A title may have
+  no mapping even though its AniList metadata loads.
+- Client-side routing needs an SPA fallback to `index.html` on the host (Vite dev/preview already
+  provides one). Without it, refreshing `/anime/:id` returns a 404 from the server.
+- `VITE_STREAM_PROXY_URL` is optional. No public proxy is used; stream URLs are passed through
+  unchanged unless the deployment configures its own same-origin proxy.
 
 ## Legal
 

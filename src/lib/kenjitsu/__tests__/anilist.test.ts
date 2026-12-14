@@ -156,6 +156,33 @@ describe("AniList lists", () => {
     expect(home.upcoming).toHaveLength(1);
     expect(home.airingToday).toHaveLength(1);
     expect(home.seasonLabel).toMatch(/(Winter|Spring|Summer|Fall) \d{4}/);
+    expect(home.failedSections).toEqual([]);
+  });
+
+  it("requests each home section once and keeps partial results when one fails", async () => {
+    const fetchMock = stubFetch((url) => {
+      if (url.pathname.includes("/top/popular")) {
+        return jsonResponse({ error: "upstream unavailable" }, 500);
+      }
+      return jsonResponse({
+        data: [media],
+        currentPage: 1,
+        hasNextPage: false,
+        lastPage: 1,
+      });
+    });
+
+    const home = await getAniListHome();
+    const requestedPaths = fetchMock.mock.calls.map((call) =>
+      new URL(String(call[0])).pathname
+    );
+
+    expect(new Set(requestedPaths).size).toBe(7);
+    // The failing section is retried once by the shared client; nothing else is duplicated.
+    expect(requestedPaths.filter((path) => path.includes("/top/popular"))).toHaveLength(2);
+    expect(home.popular).toEqual([]);
+    expect(home.trending).toHaveLength(1);
+    expect(home.failedSections).toEqual(["popular"]);
   });
 });
 

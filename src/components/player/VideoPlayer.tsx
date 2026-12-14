@@ -112,7 +112,7 @@ export default function VideoPlayer({
 
         hls.on(Hls.Events.MANIFEST_PARSED, () => {
           if (initialTime > 0) video.currentTime = initialTime;
-          if (autoplay) video.play().catch(() => undefined);
+          if (autoplay) video.play().catch((): void => undefined);
           markReady();
         });
 

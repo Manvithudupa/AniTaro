@@ -52,6 +52,15 @@ export interface Paginated<T> extends PageInfo {
   items: T[];
 }
 
+export type HomeSectionKey =
+  | "spotlight"
+  | "trending"
+  | "popular"
+  | "topRated"
+  | "thisSeason"
+  | "upcoming"
+  | "airingToday";
+
 /** Home page model built entirely from AniList endpoints. */
 export interface HomeData {
   spotlightAnimes: SpotlightAnime[];
@@ -62,6 +71,8 @@ export interface HomeData {
   upcoming: Anime[];
   airingToday: Anime[];
   seasonLabel: string;
+  /** Sections whose request failed while the rest of the page loaded. */
+  failedSections: HomeSectionKey[];
 }
 
 export interface Episode {

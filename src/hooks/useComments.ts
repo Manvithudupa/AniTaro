@@ -1,8 +1,15 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
-import { useAuth } from "./useAuth";
-import { useNotifications } from "./useNotifications";
+import { useAuth } from "./auth-context";
+import { logDevError } from "@/lib/logger";
+import {
+  isSafeHttpUrl,
+  isUuid,
+  sanitizeCommentContent,
+  sanitizeMentionIds,
+  validateCommentImage,
+} from "@/lib/validation";
 
 export interface Comment {
   id: string;
@@ -24,6 +31,9 @@ export interface Comment {
   replies?: Comment[];
   user_reaction?: "like" | "dislike" | null;
 }
+
+const ROOT_COMMENT_LIMIT = 40;
+const REPLY_COMMENT_LIMIT = 200;
 
 type CommentRow = Omit<Comment, "user" | "replies" | "user_reaction">;
 
@@ -57,28 +67,33 @@ async function loadProfiles(userIds: string[]): Promise<Record<string, ProfileLi
 
 export function useComments(episodeId: string, animeId: string) {
   const { user } = useAuth();
-  const { createNotification } = useNotifications();
   const [comments, setComments] = useState<Comment[]>([]);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // Reaction clicks are ignored while one is already running for that comment.
+  const pendingReactions = useRef(new Set<string>());
 
   const fetchComments = useCallback(async () => {
     if (!episodeId) {
       setComments([]);
+      setError(null);
       return;
     }
 
     setLoading(true);
+    setError(null);
 
     try {
-      const { data, error } = await supabase
+      const { data, error: rootError } = await supabase
         .from("comments")
         .select("*")
         .eq("episode_id", episodeId)
         .is("parent_id", null)
-        .order("created_at", { ascending: false });
+        .order("created_at", { ascending: false })
+        .limit(ROOT_COMMENT_LIMIT);
 
-      if (error) {
-        setComments([]);
+      if (rootError) {
+        setError("Comments could not be loaded.");
         return;
       }
 
@@ -87,11 +102,15 @@ export function useComments(episodeId: string, animeId: string) {
 
       let replies: CommentRow[] = [];
       if (rootIds.length > 0) {
-        const { data: replyData } = await supabase
+        const { data: replyData, error: replyError } = await supabase
           .from("comments")
           .select("*")
           .in("parent_id", rootIds)
-          .order("created_at", { ascending: true });
+          .order("created_at", { ascending: true })
+          .limit(REPLY_COMMENT_LIMIT);
+        if (replyError) {
+          setError("Some replies could not be loaded.");
+        }
         replies = (replyData ?? []) as unknown as CommentRow[];
       }
 
@@ -135,7 +154,7 @@ export function useComments(episodeId: string, animeId: string) {
   }, [episodeId, user]);
 
   useEffect(() => {
-    fetchComments();
+    void fetchComments();
   }, [fetchComments]);
 
   const addComment = async (
@@ -148,69 +167,43 @@ export function useComments(episodeId: string, animeId: string) {
       throw new Error("Sign in to comment.");
     }
 
-    const { data: currentProfile } = await supabase
-      .from("profiles")
-      .select("username, display_name")
-      .eq("user_id", user.id)
-      .maybeSingle();
+    const sanitized = sanitizeCommentContent(content);
+    if (!sanitized && !imageUrl) {
+      throw new Error("Write something before posting.");
+    }
+    if (imageUrl && !isSafeHttpUrl(imageUrl)) {
+      throw new Error("That attachment link is not valid.");
+    }
+    if (parentId && !isUuid(parentId)) {
+      throw new Error("That reply target is not valid.");
+    }
 
-    const senderName = currentProfile?.display_name || currentProfile?.username || "Someone";
-
-    const { data, error } = await supabase
+    const { data, error: insertError } = await supabase
       .from("comments")
       .insert({
         user_id: user.id,
         episode_id: episodeId,
         anime_id: animeId,
-        content,
-        image_url: imageUrl,
-        parent_id: parentId,
+        content: sanitized ?? "",
+        image_url: imageUrl ?? null,
+        parent_id: parentId ?? null,
       })
       .select()
       .single();
 
-    if (error || !data) {
+    if (insertError || !data) {
       throw new Error("Could not post the comment. Try again.");
     }
 
-    if (mentionedUserIds && mentionedUserIds.length > 0) {
-      for (const mentionedUserId of mentionedUserIds) {
-        await supabase.from("comment_mentions").insert({
-          comment_id: data.id,
-          mentioned_user_id: mentionedUserId,
-        });
-
-        await createNotification(
-          mentionedUserId,
-          "mention",
-          "You were mentioned",
-          `${senderName} mentioned you in a comment`,
-          `/watch/${animeId}`,
-          data.id,
-          animeId
-        );
-      }
-    }
-
-    if (parentId) {
-      const { data: parentComment } = await supabase
-        .from("comments")
-        .select("user_id")
-        .eq("id", parentId)
-        .maybeSingle();
-
-      if (parentComment && parentComment.user_id !== user.id) {
-        await createNotification(
-          parentComment.user_id,
-          "reply",
-          "New reply to your comment",
-          `${senderName} replied to your comment`,
-          `/watch/${animeId}`,
-          data.id,
-          animeId
-        );
-      }
-    }
+    // Mentions and notifications are created by a database function that
+    // verifies the caller authored this comment. A failure here must not lose
+    // the posted comment.
+    const mentionIds = sanitizeMentionIds(mentionedUserIds, user.id);
+    const { error: notifyError } = await supabase.rpc("create_comment_notifications", {
+      p_comment_id: data.id,
+      p_mentioned_user_ids: mentionIds,
+    });
+    if (notifyError) logDevError("Could not create comment notifications", notifyError);
 
     await fetchComments();
     toast.success(parentId ? "Reply posted" : "Comment posted");
@@ -222,86 +215,74 @@ export function useComments(episodeId: string, animeId: string) {
       toast.error("Sign in to react.");
       return;
     }
+    if (!isUuid(commentId) || pendingReactions.current.has(commentId)) return;
 
-    const { data: existing } = await supabase
-      .from("comment_reactions")
-      .select("id, reaction_type")
-      .eq("comment_id", commentId)
-      .eq("user_id", user.id)
-      .maybeSingle();
+    pendingReactions.current.add(commentId);
+    try {
+      const { data: existing } = await supabase
+        .from("comment_reactions")
+        .select("id, reaction_type")
+        .eq("comment_id", commentId)
+        .eq("user_id", user.id)
+        .maybeSingle();
 
-    if (existing) {
-      if (existing.reaction_type === reactionType) {
-        const { error } = await supabase
-          .from("comment_reactions")
-          .delete()
-          .eq("id", existing.id);
-        if (error) {
-          toast.error("Could not update the reaction.");
-          return;
+      if (existing) {
+        if (existing.reaction_type === reactionType) {
+          const { error: deleteError } = await supabase
+            .from("comment_reactions")
+            .delete()
+            .eq("id", existing.id)
+            .eq("user_id", user.id);
+          if (deleteError) {
+            toast.error("Could not update the reaction.");
+            return;
+          }
+        } else {
+          const { error: updateError } = await supabase
+            .from("comment_reactions")
+            .update({ reaction_type: reactionType })
+            .eq("id", existing.id)
+            .eq("user_id", user.id);
+          if (updateError) {
+            toast.error("Could not update the reaction.");
+            return;
+          }
         }
       } else {
-        const { error } = await supabase
-          .from("comment_reactions")
-          .update({ reaction_type: reactionType })
-          .eq("id", existing.id);
-        if (error) {
-          toast.error("Could not update the reaction.");
+        const { error: insertError } = await supabase.from("comment_reactions").insert({
+          user_id: user.id,
+          comment_id: commentId,
+          reaction_type: reactionType,
+        });
+        if (insertError) {
+          toast.error("Could not add the reaction.");
           return;
         }
-      }
-    } else {
-      const { error } = await supabase.from("comment_reactions").insert({
-        user_id: user.id,
-        comment_id: commentId,
-        reaction_type: reactionType,
-      });
-      if (error) {
-        toast.error("Could not add the reaction.");
-        return;
-      }
 
-      if (reactionType === "like") {
-        const { data: comment } = await supabase
-          .from("comments")
-          .select("user_id, anime_id")
-          .eq("id", commentId)
-          .maybeSingle();
-
-        if (comment && comment.user_id !== user.id) {
-          const { data: likerProfile } = await supabase
-            .from("profiles")
-            .select("username, display_name")
-            .eq("user_id", user.id)
-            .maybeSingle();
-          const likerName = likerProfile?.display_name || likerProfile?.username || "Someone";
-
-          await createNotification(
-            comment.user_id,
-            "like",
-            "Someone liked your comment",
-            `${likerName} liked your comment`,
-            `/watch/${comment.anime_id}`,
-            commentId,
-            comment.anime_id
-          );
+        if (reactionType === "like") {
+          const { error: notifyError } = await supabase.rpc("notify_comment_like", {
+            p_comment_id: commentId,
+          });
+          if (notifyError) logDevError("Could not create like notification", notifyError);
         }
       }
-    }
 
-    await fetchComments();
+      await fetchComments();
+    } finally {
+      pendingReactions.current.delete(commentId);
+    }
   };
 
   const deleteComment = async (commentId: string) => {
-    if (!user) return;
+    if (!user || !isUuid(commentId)) return;
 
-    const { error } = await supabase
+    const { error: deleteError } = await supabase
       .from("comments")
       .delete()
       .eq("id", commentId)
       .eq("user_id", user.id);
 
-    if (error) {
+    if (deleteError) {
       toast.error("Could not delete the comment.");
       return;
     }
@@ -313,12 +294,26 @@ export function useComments(episodeId: string, animeId: string) {
   const uploadImage = async (file: File): Promise<string | null> => {
     if (!user) return null;
 
-    const extension = file.name.split(".").pop() ?? "png";
+    const validationError = validateCommentImage(file);
+    if (validationError) {
+      toast.error(validationError);
+      return null;
+    }
+
+    const extension = file.type === "image/png"
+      ? "png"
+      : file.type === "image/webp"
+        ? "webp"
+        : file.type === "image/gif"
+          ? "gif"
+          : "jpg";
     const fileName = `${user.id}/${Date.now()}.${extension}`;
 
-    const { error } = await supabase.storage.from("comment-images").upload(fileName, file);
+    const { error: uploadError } = await supabase.storage
+      .from("comment-images")
+      .upload(fileName, file, { contentType: file.type, upsert: false });
 
-    if (error) {
+    if (uploadError) {
       toast.error("Could not upload the image.");
       return null;
     }
@@ -330,6 +325,7 @@ export function useComments(episodeId: string, animeId: string) {
   return {
     comments,
     loading,
+    error,
     addComment,
     reactToComment,
     deleteComment,

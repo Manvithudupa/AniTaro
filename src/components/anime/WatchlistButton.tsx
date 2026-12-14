@@ -18,7 +18,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useWatchlist, type WatchlistStatus } from "@/hooks/useWatchlist";
-import { useAuth } from "@/hooks/useAuth";
+import { useAuth } from "@/hooks/auth-context";
 
 interface WatchlistButtonProps {
   animeId: string;
